@@ -417,9 +417,20 @@ def _load_font(name, path_candidates):
 
 
 def _collection(context):
-    col = context.collection
+    col = None
+    try:
+        col = context.collection
+    except Exception:
+        col = None
     if col is None or col.name == "Scene Collection":
-        col = context.scene.collection
+        try:
+            col = context.scene.collection
+        except Exception:
+            col = None
+    if col is None:
+        for sc in bpy.data.scenes:
+            col = sc.collection
+            break
     return col
 
 
@@ -1086,8 +1097,126 @@ def _path_child(root):
     return None
 
 
+def _derive_recipe_from_meshes(root):
+    """Legacy roads (made before recipes were stored, or before the path curve existed) have no
+    ann_road_* props. Reconstruct the road recipe from the existing ribbon meshes: centre line &
+    width from the asphalt strip, stripe widths/insets from edgeL/edgeR, dash width/length/gap
+    from the dash quads, round caps from cap meshes. Stores the recipe props on root."""
+    asp = None
+    caps = False
+    for c in root.children:
+        if c.type == "MESH" and c.get("ann_role") == "asphalt":
+            if "_cap_" in c.name:
+                caps = True
+            elif asp is None:
+                asp = c
+    if asp is None or asp.data is None:
+        return False
+    vs = [Vector(v.co) for v in asp.data.vertices]
+    if len(vs) < 4 or len(vs) % 2 != 0:
+        return False
+    n = len(vs) // 2
+    P = []
+    normals = []
+    width_acc = 0.0
+    for i in range(n):
+        a, b = vs[2 * i], vs[2 * i + 1]
+        P.append((a + b) * 0.5)
+        d = a - b
+        width_acc += d.length
+        normals.append(d.normalized() if d.length > 1e-9 else Vector((0, 1, 0)))
+    width = width_acc / max(1, n)
+    t0 = P[1] - P[0] if len(P) > 1 else Vector((1, 0, 0))
+    if t0.length < 1e-9:
+        t0 = Vector((1, 0, 0))
+    vn = t0.normalized().cross(normals[0])
+    if vn.length < 1e-9:
+        vn = Vector((0, 0, 1))
+    vn.normalize()
+    half = width * 0.5
+    edge_stripe, edge_inset = 0.11, 0.0
+    center_stripe, dash_len, gap_len = 0.09, 0.55, 0.5
+    el = er = None
+    dash_objs = []
+    for c in root.children:
+        if c.type == "MESH" and c.get("ann_role") == "paint" and c.data is not None and len(c.data.vertices) >= 4:
+            nm = c.name
+            if "edgeL" in nm:
+                el = c
+            elif "edgeR" in nm:
+                er = c
+            elif "_dash" in nm:
+                dash_objs.append(c)
+    try:
+        if el is not None:
+            a = Vector(el.data.vertices[0].co)
+            b = Vector(el.data.vertices[1].co)
+            sw = (a - b).length
+            if sw > 1e-5:
+                off = ((a + b) * 0.5 - P[0]).length
+                edge_stripe = sw
+                edge_inset = max(0.0, min(half, half - off - sw * 0.5))
+    except Exception:
+        pass
+    dashes = bool(dash_objs)
+    if dashes:
+        def seg_t(pt):
+            best = 1e18
+            bt = 0.0
+            acc = 0.0
+            for i in range(len(P) - 1):
+                seg = P[i + 1] - P[i]
+                L = seg.length
+                if L < 1e-9:
+                    continue
+                u = max(0.0, min(1.0, (pt - P[i]).dot(seg) / (L * L)))
+                d2 = ((P[i] + seg * u) - pt).length_squared
+                if d2 < best:
+                    best = d2
+                    bt = acc + u * L
+                acc += L
+            return bt
+
+        info = []
+        for c in dash_objs:
+            vv = [Vector(v.co) for v in c.data.vertices]
+            if len(vv) < 4:
+                continue
+            m1 = (vv[0] + vv[1]) * 0.5
+            m2 = (vv[2] + vv[3]) * 0.5
+            w = (vv[0] - vv[1]).length
+            info.append((seg_t(m1), seg_t(m2), w))
+        info = [x for x in info if x[1] >= x[0]]
+        if info:
+            info.sort(key=lambda x: x[0])
+            center_stripe = sum(x[2] for x in info) / len(info)
+            dash_len = sum(abs(x[1] - x[0]) for x in info) / len(info)
+            if len(info) > 1:
+                gaps = [info[k + 1][0] - info[k][1] for k in range(len(info) - 1) if info[k + 1][0] - info[k][1] > 0.01]
+                if gaps:
+                    gap_len = sum(gaps) / len(gaps)
+    root["ann_road_pts"] = [v for p in P for v in (float(p.x), float(p.y), float(p.z))]
+    root["ann_road_vn"] = [float(vn.x), float(vn.y), float(vn.z)]
+    root["ann_road_width"] = float(width)
+    root["ann_road_edge_stripe"] = float(max(0.01, edge_stripe))
+    root["ann_road_edge_inset"] = float(edge_inset)
+    root["ann_road_center_stripe"] = float(max(0.01, center_stripe))
+    root["ann_road_dash_len"] = float(max(0.05, dash_len))
+    root["ann_road_gap_len"] = float(max(0.05, gap_len))
+    root["ann_road_dashes"] = bool(dashes)
+    root["ann_road_round_caps"] = bool(caps)
+    return True
+
+
 def _road_spec_from_root(root):
     pts = root.get("ann_road_pts", None)
+    if pts is None:
+        try:
+            ok = _derive_recipe_from_meshes(root)
+        except Exception:
+            ok = False
+        if ok:
+            pts = root.get("ann_road_pts", None)
     if pts is None:
         return None
     pts = list(pts)
@@ -1164,19 +1293,23 @@ def _sample_path_from_curve(path_obj, width):
     n = len(bps)
     if n < 2:
         return out
+    try:
+        M = path_obj.matrix_local.copy()
+    except Exception:
+        M = Matrix.Identity(4)
     step_len = max(0.06, float(width) * 0.06)
     for i in range(n - 1):
-        P0 = bps[i].co.copy()
-        H0 = bps[i].handle_right.copy()
-        P3 = bps[i + 1].co.copy()
-        H1 = bps[i + 1].handle_left.copy()
+        P0 = M @ bps[i].co
+        H0 = M @ bps[i].handle_right
+        P3 = M @ bps[i + 1].co
+        H1 = M @ bps[i + 1].handle_left
         l = max((P3 - P0).length, ((H0 - P0).length + (H1 - H0).length + (P3 - H1).length) * 0.6)
         steps = max(3, min(64, int(math.ceil(l / step_len))))
         for k in range(steps):
             t = k / steps
             u = 1.0 - t
             out.append(P0 * (u * u * u) + H0 * (3 * u * u * t) + H1 * (3 * u * t * t) + P3 * (t * t * t))
-    out.append(bps[-1].co.copy())
+    out.append(M @ bps[-1].co)
     return out
 
 
@@ -1284,11 +1417,17 @@ def _rebuild_road(root):
     if path is None:
         return
     m_asph = m_paint = None
+    col_saved = None
     for o in _iter_objs(root):
         role = o.get("ann_role")
         if o.type == "MESH" and o.data is not None and o.data.materials:
             if role == "asphalt" and m_asph is None:
                 m_asph = o.data.materials[0]
+                try:
+                    if col_saved is None and len(o.users_collection):
+                        col_saved = o.users_collection[0]
+                except Exception:
+                    pass
             elif role == "paint" and m_paint is None:
                 m_paint = o.data.materials[0]
     if m_asph is None or m_paint is None:
@@ -1307,15 +1446,21 @@ def _rebuild_road(root):
                 bpy.data.meshes.remove(md)
         except Exception:
             pass
-    try:
-        col = _collection(bpy.context)
-    except Exception:
-        col = None
+    col = col_saved
+    if col is None:
+        try:
+            col = _collection(bpy.context)
+        except Exception:
+            col = None
     if col is None:
         return
     _build_road_children(root, col, root.name, P, view_n, width, edge_stripe, edge_inset,
                          center_stripe, dash_len, gap_len, dashes, round_caps, m_asph, m_paint)
     apply_style(root)
+    try:
+        _road_sig[root.name] = _road_sig_now(root)
+    except Exception:
+        pass
 
 
 def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0,
@@ -1367,11 +1512,74 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
     apply_style(root)
     if anim and anim != "NONE":
         apply_animation(root, anim, 0, duration)
+    try:
+        _road_sig[root.name] = _road_sig_now(root)
+    except Exception:
+        pass
     return root
 
 # ----------------------------------------------------------------------------
 # Animation
 # ----------------------------------------------------------------------------
+_road_sig = {}
+
+
+def _road_sig_now(root):
+    path = _path_child(root)
+    if path is None:
+        return None
+    try:
+        sp = path.data.splines[0]
+        try:
+            M = path.matrix_local
+            msig = tuple(round(M[r][c], 4) for r in range(4) for c in range(4))
+        except Exception:
+            msig = ()
+        return msig + tuple(
+            round(c, 4)
+            for bp in sp.bezier_points
+            for c in (bp.co.x, bp.co.y, bp.co.z,
+                      bp.handle_left.x, bp.handle_left.y, bp.handle_left.z,
+                      bp.handle_right.x, bp.handle_right.y, bp.handle_right.z)
+        )
+    except Exception:
+        return None
+
+
+def _road_watch_tick():
+    """Timer: in Object mode, if a road's path curve points/handles (or its object transform)
+    changed — user edited the curve in Edit Mode and tabbed out — rebuild that road."""
+    try:
+        if bpy.context.mode == "OBJECT":
+            todo = []
+            for o in list(bpy.data.objects):
+                try:
+                    if o.get("ann_kind") != "road":
+                        continue
+                    path = _path_child(o)
+                    if path is None:
+                        continue
+                    sig = _road_sig_now(o)
+                    if sig is None:
+                        continue
+                    prev = _road_sig.get(o.name)
+                    if prev is None:
+                        _road_sig[o.name] = sig
+                    elif prev != sig:
+                        _road_sig[o.name] = sig
+                        todo.append(o)
+                except Exception:
+                    pass
+            for o in todo:
+                try:
+                    _rebuild_road(o)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return 0.4
+
+
 def _fps(scene):
     return scene.render.fps / max(1e-6, scene.render.fps_base)
 
@@ -2215,9 +2423,19 @@ def register():
         name="Duration (s)", default=1.0, min=0.05, soft_max=10.0, update=_cb_reanimate)
     bpy.types.Object.ann_anim_delay = bpy.props.FloatProperty(
         name="Delay (s)", default=0.0, min=0.0, soft_max=10.0, update=_cb_reanimate)
+    try:
+        if not bpy.app.timers.is_registered(_road_watch_tick):
+            bpy.app.timers.register(_road_watch_tick, first_interval=1.0, persistent=True)
+    except Exception:
+        pass
 
 
 def unregister():
+    try:
+        if bpy.app.timers.is_registered(_road_watch_tick):
+            bpy.app.timers.unregister(_road_watch_tick)
+    except Exception:
+        pass
     for name in _PROPS:
         try:
             delattr(bpy.types.Object, name)

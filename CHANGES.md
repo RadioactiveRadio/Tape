@@ -42,6 +42,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Roads are now driven by a real editable Bezier path curve** — each road carries `<road>_path` (Bezier, viewport guide only, hidden in render); panel buttons **Edit path curve** (selects it + Edit Mode) and **Rebuild from path** (samples current points+handles into the ribbon/stripes/dashes/caps/trim); Corner smooth now regenerates handles from the curve's current points; old recipe-carrying roads migrate their path automatically
 
+- [x] **Roads follow their Bezier path live + legacy roads become editable** — a 0.4 s watcher timer rebuilds any road whose path curve points/handles or path-object transform changed (so editing the curve and tabbing out updates the ribbon automatically; moving the path object moves the road); old roads with no stored recipe are reconstructed from their ribbon meshes (centre line, width, stripe widths/inset, dash width/length/gap, caps) and get a path curve on first Edit/Rebuild/smooth
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)
