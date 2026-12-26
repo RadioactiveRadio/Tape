@@ -1,0 +1,64 @@
+# Tape — Blender add-on
+
+Formerly installed as *Annotation Toolkit* (`annotate_kit`). A small personal Blender add-on for drawing animated plot outlines, dimension labels, badges, pills and road strips.
+
+Draw animated plot outlines, dimension labels, text badges, pills and road strips directly in the 3D Viewport.
+
+Already installed and enabled in this Blender (`extensions/user_default/annotate_kit`, module `bl_ext.user_default.annotate_kit`).
+To use elsewhere: **Edit ▸ Preferences ▸ Add-ons ▸ ⌄ ▸ Install from Disk…** and pick `annotate_kit-1.0.0.zip`.
+
+## Where it lives
+
+3D Viewport ▸ **N** sidebar ▸ **Annotate** tab.
+
+### Draw (point tools — mouse clicks in the viewport)
+
+| Tool | How |
+|---|---|
+| **Plot Outline** | Click to add points. **Enter / Right-click** = finish, **Backspace** = remove last point, **C** = toggle closed / open, **Esc** = cancel. Clicking on existing geometry raycasts onto it; otherwise it drops on the plane at the 3D cursor height. Creates a curve with bevel width, optional vertex beads (ring + cream disc + gold core). |
+| **Dimension (2 clicks)** | Click start, click end. Creates a rotated pill label along the line ("54.6 ft"), auto-oriented to read left→right on screen. Also draws the thin dimension line along the measured span (broken at the pill) with perpendicular **T end caps** at both endpoints — on by default. Redo panel (F9) / adjust last operation: `label`, `scale` (units per BU), `unit`, `offset`, `text_size`, `show_line` (the thin line + T ticks), `flip` (offset to the other side), colours, `animate`, `duration`. |
+
+### Presets (created at the 3D cursor, lying flat on the XY plane — face up)
+
+- **Area Badge** — dark rounded plate, gold border, big number + unit + rules, like `153 / sq. yd`. Spawns at the 3D cursor lying flat on XY (not billboarded to the view).
+- **Text Pill** — single-line pill (`29 ft`, notes…), spawns at the 3D cursor lying flat on XY. (Dimension pills still align to their dimension line.)
+- **Road (click path)** — modal: click points along the centre line; Enter/RMB finishes, Backspace removes last, Esc cancels. Builds a road ribbon following the polyline: black asphalt, **flush** white edge stripes (inset 0), white dashed centre line. Defaults are compact: width 2.4, edge stripe 0.11, centre stripe 0.09, dash 0.55 / gap 0.5. Has **Animate trim** (default on) + Duration and **Round end caps** (semicircular asphalt noses at both ends; edge stripes stay straight); all in F9.
+- **Dimension** also places via F9 / redo.
+
+## Editing on the fly (select an annotation)
+
+With the annotation active, the panel shows its live properties — changing them updates the object immediately:
+
+- **Line / accent colour** — boundary, borders, ticks, rules, unit text (`sq. yd`), bead cores, road paint.
+- **Text colour** — all label text (badge numbers, dimension / pill labels). Separate from lines and beads.
+- **Beads / asphalt colour** — the secondary colour: bead discs and road asphalt.
+- **Line width** — curve bevel thickness (stroke width) for lines, borders, ticks, rules.
+- **Text scale** — scales ONLY the text glyphs (base font × value). The pill does not change; pair it with **Pill size** if you grow the text.
+- **Label text** (pill / dimension) — edit the pill's wording any time (e.g. `30ft Road` instead of `30FT`); the plate + border auto-fit the new wording (sized at the base font so the two sliders stay independent), the text re-centres, and the dimension line re-gaps around the pill. Line width / ticks are untouched.
+- **Pill size** (pill / dimension) — scales ONLY the pill (plate + border); the text stays the same size. The dimension line re-gaps to match the larger pill but its width and end ticks are unchanged.
+- **Bead size** — scales the vertex beads of a Plot Outline (own multiplier, independent of line width; also in the Plot Outline F9 panel).
+- **Beads** checkbox — show / hide the vertex beads of a Plot Outline (viewport + render, reversible; also the `beads` toggle in the Plot Outline F9 panel decides whether they're created at all).
+- **Plate opacity** — transparency of dark plates (`0..1`).
+- **Scale (whole group)** — resizes the entire annotation and all its elements together (plate, border, text, rules, lines, beads). Animations compose through `delta_scale`, so hitting Animate / Clear no longer resets your scale.
+
+All annotations are ordinary Blender objects (root Empty + children): move / rotate / scale the root, keyframe, whatever.
+
+- **Boundary point editing**: beads are vertex-parented to the curve control points and are not selectable, so in Edit Mode (`Tab`) moving a spline point moves line *and* bead together; moving the curve object moves the whole thing.
+- **F9 / Adjust Last Operation** rebuilds from the points you actually clicked, so changing width / colour / text / closed / road width re-forms your drawn shape instead of dropping a default one at the cursor. (Only running a tool non-interactively from a script has no stored points and uses a default.)
+- Already-placed annotations keep their old build; delete & redraw to pick up new linking/defaults.
+
+## Animation
+
+Panel ▸ **Animation**: `Mode` (`None`, `Draw on`, `Pop`, `Fade`), `Duration (s)`, `Delay (s)`.
+
+- **Animate** — writes keyframes starting at the current frame + delay, using the current scene FPS.
+  - `Draw on`: plot outline + dimension lines draw on via `bevel_factor_end` (boundary & line curves are straight-handle **Bezier** splines — Blender ignores bevel factors on POLY and cyclic splines); **roads trim on** with a wipe along the path (per-vertex arc-length `trim` attribute vs the `AnnTrim` value node on its materials, 0→1 over duration); beads/pills pop at the end.
+  - `Pop`: root scale overshoot (0.01 → 1.06 → 1).
+  - `Fade`: material alpha (`AnnAlpha` value node) 0 → base over duration.
+- **Clear** — removes keyframes and resets the rest state.
+- Changing `Duration` / `Delay` while an animation is applied re-times it automatically from the stored start frame. To move the start, set the playhead and press **Animate** again.
+- Pop/draw pop-ins animate the root's `delta_scale`, not `scale`, so a size set with **Scale** (or the S tool) is kept through Animate and Clear.
+
+## Design defaults
+
+Gold `#FFC96B` lines/borders, cream `#FFF6E4` text, near-black plates `#080B0F` at 78 % opacity, Poppins Sans if present in `~/.local/share/fonts/Poppins/` else Blender's built-in font. Emission materials so the overlay reads flat (unlit) in EEVEE; transparent mix so plates knock out the footage behind them.

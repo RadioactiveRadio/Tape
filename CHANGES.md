@@ -1,0 +1,50 @@
+# Annotation Toolkit — change list
+
+Status: `[ ]` open · `[~]` in progress · `[x]` done
+
+## Open (carried over from this conversation)
+
+- [ ] **Live-check the latest addon build** (after restarting Blender):
+  - F9 parameter edits rebuild from clicked points (no floor square / flat line)
+  - Plot Outline beads follow moved spline points; beads cannot be grabbed apart
+  - Road (click path): width 2.4, edge stripes flush (inset 0), smaller stripes/dashes
+  - Road Strip button gone
+- [ ] **Redraw old annotations** created before the fix (old bead parenting / old road sizes stay until redrawn)
+- [ ] **Draw-on animation: beads pop as the stroke passes their vertex** (currently all beads pop at the end of the draw)
+
+## New requests (listed by you)
+
+1. _(waiting)_
+2. _(waiting)_
+
+- [x] **Trim/draw-on for lines AND roads on Animate** — boundary still draws via curve bevel; road now trims in along its path (asphalt, edge stripes and dashes cut together at the wipe front); Road tool has Animate trim + Duration
+- [x] **Bead size parameter** — `Bead size` on the annotation root (live) + in the Plot Outline F9 panel
+
+- [x] **Text colour parameter** — dedicated `Text color` on the annotation root (plus fixed live colour updates for FONT objects, which were skipped before)
+
+- [x] **Option to remove beads** — `Beads` checkbox on the annotation (hides/shows the bead discs in viewport + render, reversible)
+
+- [x] **Road (click path) preview no longer drifts from the cursor** — preview curve object was offset by its first point (points are world coords), shifting the white preview line away from the mouse; removed the offset
+
+- [x] **Whole-pill / area-box scale parameter** — `Scale (whole group)` on the annotation root scales plate, border, text and rules together; pop/draw animations now keyframe `delta_scale`, so Animate/Clear no longer revert the size
+
+- [x] **Dimension thin line + T end ticks** — Dimension (2 clicks) now draws the thin gold line along the measured span (broken behind the pill) with perpendicular T-bar end caps at both endpoints by default (`Thin line + T end ticks` stays toggleable in F9); line & ticks live-update with width/colour and animate with Draw on
+
+- [x] **Round road end caps** — `Round end caps` option on Road (click path) adds semicircular asphalt caps at both ribbon ends (walk/path setting in F9; they carry trim attribute 0 / 0.998 so the start nose shows immediately and the end nose appears when the trim reaches the end)
+
+- [x] **Dimension/pill editable text + auto-fit** — `Label text` changes wording live and auto-fits the pill at base font; **`Text scale` = text only**, **`Pill size` = pill plate+border only** (independent; line re-gaps but its width/ticks stay untouched)
+
+- [x] **Plot outline trim/draw-on actually trims now** — boundary (and dimension lines/ticks) moved from POLY/cyclic splines to open straight-handle BEZIER splines (closed loop = open spline ending on its first point), because Blender ignores `bevel_factor_end` on POLY and cyclic curves
+
+- [x] **Badge / pill presets spawn flat on XY (face up)** — no more billboarding to the view; dimension pills still align to their dimension line
+
+## Done so far (this addon)
+
+- [x] Plot Outline point tool (closed/open, beads, live preview)
+- [x] Dimension 2-click tool with auto label + F9 options (label, scale/unit, offset, text size, show_line, flip)
+- [x] Area Badge preset (`153 / sq. yd`)
+- [x] Text Pill preset
+- [x] Road (click path) with asphalt, flush edge stripes, dashed centre line
+- [x] Live style editing: colours, line width, text scale, plate opacity
+- [x] Animation modes None / Draw on / Pop / Fade, duration + delay, re-time on change
+- [x] F9 redo rebuilds from stored points; vertex-parented beads; Road Strip removed; road defaults reduced
