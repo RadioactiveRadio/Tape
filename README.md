@@ -24,7 +24,7 @@ To use elsewhere: **Edit ▸ Preferences ▸ Add-ons ▸ ⌄ ▸ Install from Di
 
 - **Area Badge** — dark rounded plate, gold border, big number + unit + rules, like `153 / sq. yd`. Spawns at the 3D cursor lying flat on XY (not billboarded to the view).
 - **Text Pill** — single-line pill (`29 ft`, notes…), spawns at the 3D cursor lying flat on XY. (Dimension pills still align to their dimension line.)
-- **Road (click path)** — modal: click points along the centre line; Enter/RMB finishes, Backspace removes last, Esc cancels. Builds a road ribbon following the polyline: black asphalt, **flush** white edge stripes (inset 0), white dashed centre line. Defaults are compact: width 2.4, edge stripe 0.11, centre stripe 0.09, dash 0.55 / gap 0.5. Has **Animate trim** (default on) + Duration and **Round end caps** (semicircular asphalt noses at both ends; edge stripes stay straight); all in F9.
+- **Road (click path)** — modal: click points along the centre line; Enter/RMB finishes, Backspace removes last, Esc cancels. Builds a road ribbon following the polyline: black asphalt, **flush** white edge stripes (inset 0), white dashed centre line. Defaults are compact: width 2.4, edge stripe 0.11, centre stripe 0.09, dash 0.55 / gap 0.5. Has **Animate trim** (default on) + Duration, **Round end caps** (semicircular asphalt noses at both ends; edge stripes stay straight) and **Corner smooth** (0 = sharp polyline, 1 = fully rounded Catmull-Rom / cubic-Bezier curve through every click point, default 0.6 — the click preview follows it live); all in F9.
 - **Dimension** also places via F9 / redo.
 
 ## Editing on the fly (select an annotation)
@@ -38,6 +38,7 @@ With the annotation active, the panel shows its live properties — changing the
 - **Text scale** — scales ONLY the text glyphs (base font × value). The pill does not change; pair it with **Pill size** if you grow the text.
 - **Label text** (pill / dimension) — edit the pill's wording any time (e.g. `30ft Road` instead of `30FT`); the plate + border auto-fit the new wording (sized at the base font so the two sliders stay independent), the text re-centres, and the dimension line re-gaps around the pill. Line width / ticks are untouched.
 - **Pill size** (pill / dimension) — scales ONLY the pill (plate + border); the text stays the same size. The dimension line re-gaps to match the larger pill but its width and end ticks are unchanged.
+- **Corner smooth** (road) — live 0–1 slider: 0 keeps the sharp clicked corners, 1 rounds every bend with Catmull-Rom cubic-Bezier handles (asphalt, edge stripes, dashes, round caps and the trim wipe all rebuild along the smoothed path; trim animation and colours are kept).
 - **Bead size** — scales the vertex beads of a Plot Outline (own multiplier, independent of line width; also in the Plot Outline F9 panel).
 - **Beads** checkbox — show / hide the vertex beads of a Plot Outline (viewport + render, reversible; also the `beads` toggle in the Plot Outline F9 panel decides whether they're created at all).
 - **Plate opacity** — transparency of dark plates (`0..1`).

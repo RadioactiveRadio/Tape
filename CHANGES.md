@@ -38,6 +38,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Badge / pill presets spawn flat on XY (face up)** — no more billboarding to the view; dimension pills still align to their dimension line
 
+- [x] **Smooth roads** — `Corner smooth` (0–1) rounds road corners with Catmull-Rom/cubic-Bezier sampling: set during drawing (F9, default 0.6, preview follows it) or live afterwards via the panel slider, which rebuilds asphalt/edge stripes/dashes/caps on the same materials (trim animation & colours preserved)
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)

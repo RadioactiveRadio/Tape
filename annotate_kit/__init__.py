@@ -491,6 +491,7 @@ def init_root(root, kind, color=DEF_GOLD, accent=DEF_CREAM, width=0.04, anim="DR
         root.scale = (1.0, 1.0, 1.0)
         root.ann_label = ""
         root.ann_pill_scale = 1.0
+        root.ann_road_smooth = 0.0
     except Exception:
         pass
 
@@ -1009,16 +1010,31 @@ def _half_disc_cap(name, center, tangent, normal, radius, mat, collection, sign,
     return ob
 
 
-def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0,
-                    center_stripe=0.09, dash_len=0.55, gap_len=0.5, dashes=True,
-                    color=DEF_WHITE, accent=DEF_ASPHALT, name="RoadPath",
-                    anim="DRAW", duration=0.8, round_caps=False):
-    col = _collection(context)
-    q, _ = _view_quat(context)
-    view_n = q @ Vector((0, 0, 1))
-    P = [Vector((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else float(points[0][2]))) for p in points]
-    if len(P) < 2:
-        return None
+def _smooth_road_points(P, smooth, width):
+    """Catmull-Rom (cubic Bezier) smoothing of the click polyline.
+    smooth=0 -> original sharp polyline; smooth=1 -> fully rounded handles through every point."""
+    if smooth <= 1e-4 or len(P) < 3:
+        return list(P)
+    out = []
+    n = len(P)
+    step_len = max(0.06, float(width) * 0.06)
+    for i in range(n - 1):
+        p0, p1 = P[i], P[i + 1]
+        prev = P[i - 1] if i > 0 else p0
+        nxt = P[i + 2] if i + 2 < n else p1
+        c1 = p0 + (p1 - prev) * (smooth / 6.0)
+        c2 = p1 - (nxt - p0) * (smooth / 6.0)
+        chord = (p1 - p0).length
+        steps = max(3, min(64, int(math.ceil(chord / step_len))))
+        for k in range(steps):
+            t = k / steps
+            u = 1.0 - t
+            out.append(p0 * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + p1 * (t * t * t))
+    out.append(P[-1].copy())
+    return out
+
+
+def _path_frames(P, view_n):
     tangents = []
     for i in range(len(P)):
         if i == 0:
@@ -1037,17 +1053,36 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
             nr = Vector((0, 1, 0))
         nr.normalize()
         normals.append(nr)
+    return tangents, normals
 
-    root = bpy.data.objects.new(name, None)
-    col.objects.link(root)
-    root.empty_display_size = 0.2
-    root.location = (0, 0, 0)
-    init_root(root, "road", color=color, accent=accent, width=0.04, anim=anim, duration=duration, alpha=1.0)
 
-    m_asph = make_emission_material(name + "_asphalt", accent[:3], 1.0, trim=True)
-    m_paint = make_emission_material(name + "_paint", color[:3], 1.0, trim=True)
+def _road_spec_from_root(root):
+    pts = root.get("ann_road_pts", None)
+    if pts is None:
+        return None
+    pts = list(pts)
+    if len(pts) < 6 or (len(pts) % 3) != 0:
+        return None
+    P = [Vector((float(pts[i]), float(pts[i + 1]), float(pts[i + 2]))) for i in range(0, len(pts), 3)]
+    vn = root.get("ann_road_vn", [0.0, 0.0, 1.0])
+    view_n = Vector((float(vn[0]), float(vn[1]), float(vn[2])))
+    return (P, view_n,
+            float(root.get("ann_road_width", 2.4)),
+            float(root.get("ann_road_edge_stripe", 0.11)),
+            float(root.get("ann_road_edge_inset", 0.0)),
+            float(root.get("ann_road_center_stripe", 0.09)),
+            float(root.get("ann_road_dash_len", 0.55)),
+            float(root.get("ann_road_gap_len", 0.5)),
+            bool(root.get("ann_road_dashes", True)),
+            bool(root.get("ann_road_round_caps", False)))
 
-    # arc-length fractions for the trim wipe (0 at start, 1 at end of the path)
+
+def _build_road_children(root, col, name, spec, m_asph, m_paint, smooth):
+    (P0, view_n, width, edge_stripe, edge_inset, center_stripe, dash_len, gap_len,
+     dashes, round_caps) = spec
+    P = _smooth_road_points(P0, smooth, width)
+    tangents, normals = _path_frames(P, view_n)
+    half = width / 2.0
     cum = [0.0]
     for i in range(len(P) - 1):
         cum.append(cum[-1] + (P[i + 1] - P[i]).length)
@@ -1075,7 +1110,6 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
         ob.matrix_parent_inverse = Matrix.Identity(4)
         return ob
 
-    half = width / 2.0
     ribbon(name + "_asphalt", half, -half, m_asph, 0.0)
     if edge_stripe > 0:
         for sgn, tag in ((1, "L"), (-1, "R")):
@@ -1113,11 +1147,82 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
             cap.parent = root
             cap.matrix_parent_inverse = Matrix.Identity(4)
 
+
+def _rebuild_road(root):
+    """Regenerate road ribbon / edge stripes / dashes / caps from the stored click path
+    (used when Corner smooth changes). Reuses the same asphalt/paint materials so colours
+    and trim animation stay intact."""
+    spec = _road_spec_from_root(root)
+    if spec is None:
+        return
+    m_asph = m_paint = None
+    for o in _iter_objs(root):
+        role = o.get("ann_role")
+        if o.type == "MESH" and o.data is not None and o.data.materials:
+            if role == "asphalt" and m_asph is None:
+                m_asph = o.data.materials[0]
+            elif role == "paint" and m_paint is None:
+                m_paint = o.data.materials[0]
+    if m_asph is None or m_paint is None:
+        return
+    for o in [c for c in root.children if c.get("ann_role") in ("asphalt", "paint")]:
+        try:
+            bpy.data.objects.remove(o, do_unlink=True)
+        except Exception:
+            pass
+    try:
+        col = _collection(bpy.context)
+    except Exception:
+        col = None
+    if col is None:
+        return
+    _build_road_children(root, col, root.name, spec, m_asph, m_paint,
+                         float(root.ann_road_smooth))
+    apply_style(root)
+
+
+def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0,
+                    center_stripe=0.09, dash_len=0.55, gap_len=0.5, dashes=True,
+                    color=DEF_WHITE, accent=DEF_ASPHALT, name="RoadPath",
+                    anim="DRAW", duration=0.8, round_caps=False, smooth=0.6):
+    col = _collection(context)
+    q, _ = _view_quat(context)
+    view_n = q @ Vector((0, 0, 1))
+    P = [Vector((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else float(points[0][2]))) for p in points]
+    if len(P) < 2:
+        return None
+
+    root = bpy.data.objects.new(name, None)
+    col.objects.link(root)
+    root.empty_display_size = 0.2
+    root.location = (0, 0, 0)
+    init_root(root, "road", color=color, accent=accent, width=0.04, anim=anim,
+              duration=duration, alpha=1.0)
+    # store the road recipe so the Corner smooth slider can rebuild it later
+    root["ann_road_pts"] = [v for p in P for v in (float(p.x), float(p.y), float(p.z))]
+    root["ann_road_vn"] = [float(view_n.x), float(view_n.y), float(view_n.z)]
+    root["ann_road_width"] = float(width)
+    root["ann_road_edge_stripe"] = float(edge_stripe)
+    root["ann_road_edge_inset"] = float(edge_inset)
+    root["ann_road_center_stripe"] = float(center_stripe)
+    root["ann_road_dash_len"] = float(dash_len)
+    root["ann_road_gap_len"] = float(gap_len)
+    root["ann_road_dashes"] = bool(dashes)
+    root["ann_road_round_caps"] = bool(round_caps)
+
+    try:
+        root.ann_road_smooth = float(max(0.0, min(1.0, smooth)))
+    except Exception:
+        pass
+    m_asph = make_emission_material(name + "_asphalt", accent[:3], 1.0, trim=True)
+    m_paint = make_emission_material(name + "_paint", color[:3], 1.0, trim=True)
+    spec = _road_spec_from_root(root)
+    _build_road_children(root, col, name, spec, m_asph, m_paint, float(max(0.0, min(1.0, smooth))))
+
     apply_style(root)
     if anim and anim != "NONE":
         apply_animation(root, anim, 0, duration)
     return root
-
 
 # ----------------------------------------------------------------------------
 # Animation
@@ -1569,6 +1674,7 @@ class ANNOTATE_OT_road_draw(bpy.types.Operator):
     gap_len: bpy.props.FloatProperty(name="Gap length", default=0.5, min=0.05)
     dashes: bpy.props.BoolProperty(name="Dashed centre line", default=True)
     round_caps: bpy.props.BoolProperty(name="Round end caps", default=False)
+    smooth: bpy.props.FloatProperty(name="Corner smooth (0 sharp - 1 bezier)", default=0.6, min=0.0, max=1.0)
     animate: bpy.props.BoolProperty(name="Animate trim", default=True)
     duration: bpy.props.FloatProperty(name="Animation duration (s)", default=0.8, min=0.05)
     pts_json: bpy.props.StringProperty(options={"HIDDEN"}, default="")
@@ -1590,7 +1696,12 @@ class ANNOTATE_OT_road_draw(bpy.types.Operator):
         if self._hover is not None:
             pts.append(self._hover)
         if len(pts) >= 2:
-            _reset_spline_pts(tmp.data, pts)
+            try:
+                Pv = [Vector((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0)) for p in pts]
+                Pv = _smooth_road_points(Pv, float(self.smooth), float(self.width))
+                _reset_spline_pts(tmp.data, [(v.x, v.y, v.z) for v in Pv])
+            except Exception:
+                _reset_spline_pts(tmp.data, pts)
 
     def _finish(self, context):
         pts = list(self._pts)
@@ -1603,7 +1714,7 @@ class ANNOTATE_OT_road_draw(bpy.types.Operator):
                         edge_inset=self.edge_inset, center_stripe=self.center_stripe,
                         dash_len=self.dash_len, gap_len=self.gap_len, dashes=self.dashes,
                         anim=("DRAW" if self.animate else "NONE"), duration=self.duration,
-                        round_caps=self.round_caps)
+                        round_caps=self.round_caps, smooth=self.smooth)
         return {"FINISHED"}
 
     def invoke(self, context, event):
@@ -1653,7 +1764,7 @@ class ANNOTATE_OT_road_draw(bpy.types.Operator):
                         edge_inset=self.edge_inset, center_stripe=self.center_stripe,
                         dash_len=self.dash_len, gap_len=self.gap_len, dashes=self.dashes,
                         anim=("DRAW" if self.animate else "NONE"), duration=self.duration,
-                        round_caps=self.round_caps)
+                        round_caps=self.round_caps, smooth=self.smooth)
         return {"FINISHED"}
 
 
@@ -1706,6 +1817,14 @@ def _cb_scale(self, context):
         try:
             sv = max(0.005, float(self.ann_scale))
             self.scale = (sv, sv, sv)
+        except Exception:
+            pass
+
+
+def _cb_road_smooth(self, context):
+    if self.get("ann_kind") == "road":
+        try:
+            _rebuild_road(self)
         except Exception:
             pass
 
@@ -1779,6 +1898,8 @@ class ANNOTATE_PT_main(bpy.types.Panel):
         if root.get("ann_kind") in ("pill", "dimension"):
             c.prop(root, "ann_label", text="Label text")
             c.prop(root, "ann_pill_scale", text="Pill size")
+        if root.get("ann_kind") == "road":
+            c.prop(root, "ann_road_smooth", text="Corner smooth (0 sharp - 1 bezier)")
         c.prop(root, "ann_text_scale", text="Text scale")
         c.prop(root, "ann_alpha", text="Plate opacity")
         row = c.row(align=True)
@@ -1812,7 +1933,7 @@ _CLASSES = (
 _PROPS = [
     "ann_kind",
     "ann_color", "ann_accent", "ann_width", "ann_text_scale", "ann_alpha", "ann_bead_size",
-    "ann_text_color", "ann_beads", "ann_scale", "ann_label", "ann_pill_scale",
+    "ann_text_color", "ann_beads", "ann_scale", "ann_label", "ann_pill_scale", "ann_road_smooth",
     "ann_anim_mode", "ann_anim_duration", "ann_anim_delay",
 ]
 
@@ -1844,6 +1965,8 @@ def register():
         name="Label text", default="", update=_cb_label)
     bpy.types.Object.ann_pill_scale = bpy.props.FloatProperty(
         name="Pill size", default=1.0, min=0.05, soft_max=8.0, update=_cb_style)
+    bpy.types.Object.ann_road_smooth = bpy.props.FloatProperty(
+        name="Corner smooth", default=0.0, min=0.0, max=1.0, update=_cb_road_smooth)
     bpy.types.Object.ann_anim_mode = bpy.props.EnumProperty(
         name="Animation",
         items=[
