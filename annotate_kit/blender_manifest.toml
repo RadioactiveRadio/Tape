@@ -7,6 +7,7 @@ tagline = "Annotate Blender scenes with animated plot outlines, dimensions, badg
 maintainer = "radio"
 type = "add-on"
 blender_version_min = "4.2.0"
+website = "https://github.com/RadioactiveRadio/Tape"
 
 license = [
   "SPDX:GPL-3.0-or-later",
