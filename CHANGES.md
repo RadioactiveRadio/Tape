@@ -40,6 +40,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Smooth roads** — `Corner smooth` (0–1) rounds road corners with Catmull-Rom/cubic-Bezier sampling: set during drawing (F9, default 0.6, preview follows it) or live afterwards via the panel slider, which rebuilds asphalt/edge stripes/dashes/caps on the same materials (trim animation & colours preserved)
 
+- [x] **Roads are now driven by a real editable Bezier path curve** — each road carries `<road>_path` (Bezier, viewport guide only, hidden in render); panel buttons **Edit path curve** (selects it + Edit Mode) and **Rebuild from path** (samples current points+handles into the ribbon/stripes/dashes/caps/trim); Corner smooth now regenerates handles from the curve's current points; old recipe-carrying roads migrate their path automatically
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)

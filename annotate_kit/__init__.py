@@ -1011,8 +1011,7 @@ def _half_disc_cap(name, center, tangent, normal, radius, mat, collection, sign,
 
 
 def _smooth_road_points(P, smooth, width):
-    """Catmull-Rom (cubic Bezier) smoothing of the click polyline.
-    smooth=0 -> original sharp polyline; smooth=1 -> fully rounded handles through every point."""
+    """Catmull-Rom (cubic Bezier) smoothing helper (used for the click-path preview)."""
     if smooth <= 1e-4 or len(P) < 3:
         return list(P)
     out = []
@@ -1031,6 +1030,153 @@ def _smooth_road_points(P, smooth, width):
             u = 1.0 - t
             out.append(p0 * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + p1 * (t * t * t))
     out.append(P[-1].copy())
+    return out
+
+
+def _road_point_handles(P, smooth):
+    """Per-point (handle_left, handle_right) for a Catmull-Rom-like Bezier path at smoothness s."""
+    n = len(P)
+    out = []
+    for i in range(n):
+        prev = P[i - 1] if i > 0 else P[i]
+        nxt = P[i + 1] if i + 1 < n else P[i]
+        d = (nxt - prev) * (smooth / 6.0)
+        out.append((P[i] - d, P[i] + d))
+    return out
+
+
+def _make_road_path_curve(name, parent, P, smooth, col):
+    """Editable Bezier path for a road. Its points + handles ARE the road's centre line:
+    move points / drag handles in Edit Mode, then 'Rebuild from path' (or touch Corner smooth)."""
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    cu.fill_mode = "FULL"
+    cu.resolution_u = 12
+    cu.bevel_depth = 0.012
+    sp = cu.splines.new("BEZIER")
+    sp.bezier_points.add(len(P) - 1)
+    handles = _road_point_handles(P, smooth)
+    for i, p in enumerate(P):
+        bp = sp.bezier_points[i]
+        bp.co = p
+        bp.handle_left_type = "FREE"
+        bp.handle_right_type = "FREE"
+        bp.handle_left, bp.handle_right = handles[i]
+    sp.use_cyclic_u = False
+    ob = bpy.data.objects.new(name, cu)
+    col.objects.link(ob)
+    ob.parent = parent
+    ob.matrix_parent_inverse = Matrix.Identity(4)
+    ob["ann_role"] = "path"
+    ob.hide_render = True
+    try:
+        ob.show_in_front = True
+    except Exception:
+        pass
+    return ob
+
+
+def _path_child(root):
+    try:
+        for c in root.children:
+            if c.get("ann_role") == "path" and c.type == "CURVE":
+                return c
+    except Exception:
+        pass
+    return None
+
+
+def _road_spec_from_root(root):
+    pts = root.get("ann_road_pts", None)
+    if pts is None:
+        return None
+    pts = list(pts)
+    if len(pts) < 6 or (len(pts) % 3) != 0:
+        return None
+    P = [Vector((float(pts[i]), float(pts[i + 1]), float(pts[i + 2]))) for i in range(0, len(pts), 3)]
+    vn = root.get("ann_road_vn", [0.0, 0.0, 1.0])
+    view_n = Vector((float(vn[0]), float(vn[1]), float(vn[2])))
+    return (P, view_n,
+            float(root.get("ann_road_width", 2.4)),
+            float(root.get("ann_road_edge_stripe", 0.11)),
+            float(root.get("ann_road_edge_inset", 0.0)),
+            float(root.get("ann_road_center_stripe", 0.09)),
+            float(root.get("ann_road_dash_len", 0.55)),
+            float(root.get("ann_road_gap_len", 0.5)),
+            bool(root.get("ann_road_dashes", True)),
+            bool(root.get("ann_road_round_caps", False)))
+
+
+def _ensure_road_path(root, col=None):
+    """Return the road's editable path curve, creating it from the stored click points if absent."""
+    path = _path_child(root)
+    if path is not None:
+        return path
+    spec = _road_spec_from_root(root)
+    if spec is None:
+        return None
+    if col is None:
+        try:
+            col = _collection(bpy.context)
+        except Exception:
+            return None
+    try:
+        smooth = float(root.ann_road_smooth)
+    except Exception:
+        smooth = 0.0
+    return _make_road_path_curve(root.name + "_path", root, spec[0], smooth, col)
+
+
+def _apply_road_smooth(root):
+    """Corner smooth slider: regenerate the path curve's bezier handles for its CURRENT
+    control points (manual point moves are kept; manual handle tweaks are replaced), rebuild ribbon."""
+    path = _ensure_road_path(root)
+    if path is None:
+        return
+    try:
+        sp = path.data.splines[0]
+        pts = [bp.co.copy() for bp in sp.bezier_points]
+    except Exception:
+        return
+    if len(pts) < 2:
+        return
+    try:
+        smooth = float(root.ann_road_smooth)
+    except Exception:
+        smooth = 0.0
+    handles = _road_point_handles(pts, smooth)
+    for bp, (hl, hr) in zip(sp.bezier_points, handles):
+        bp.handle_left_type = "FREE"
+        bp.handle_right_type = "FREE"
+        bp.handle_left = hl
+        bp.handle_right = hr
+    _rebuild_road(root)
+
+
+def _sample_path_from_curve(path_obj, width):
+    """Sample the path curve's Bezier segments into a dense polyline (uses current points & handles)."""
+    out = []
+    try:
+        sp = path_obj.data.splines[0]
+    except Exception:
+        return out
+    bps = sp.bezier_points
+    n = len(bps)
+    if n < 2:
+        return out
+    step_len = max(0.06, float(width) * 0.06)
+    for i in range(n - 1):
+        P0 = bps[i].co.copy()
+        H0 = bps[i].handle_right.copy()
+        P3 = bps[i + 1].co.copy()
+        H1 = bps[i + 1].handle_left.copy()
+        l = max((P3 - P0).length, ((H0 - P0).length + (H1 - H0).length + (P3 - H1).length) * 0.6)
+        steps = max(3, min(64, int(math.ceil(l / step_len))))
+        for k in range(steps):
+            t = k / steps
+            u = 1.0 - t
+            out.append(P0 * (u * u * u) + H0 * (3 * u * u * t) + H1 * (3 * u * t * t) + P3 * (t * t * t))
+    out.append(bps[-1].co.copy())
     return out
 
 
@@ -1056,31 +1202,9 @@ def _path_frames(P, view_n):
     return tangents, normals
 
 
-def _road_spec_from_root(root):
-    pts = root.get("ann_road_pts", None)
-    if pts is None:
-        return None
-    pts = list(pts)
-    if len(pts) < 6 or (len(pts) % 3) != 0:
-        return None
-    P = [Vector((float(pts[i]), float(pts[i + 1]), float(pts[i + 2]))) for i in range(0, len(pts), 3)]
-    vn = root.get("ann_road_vn", [0.0, 0.0, 1.0])
-    view_n = Vector((float(vn[0]), float(vn[1]), float(vn[2])))
-    return (P, view_n,
-            float(root.get("ann_road_width", 2.4)),
-            float(root.get("ann_road_edge_stripe", 0.11)),
-            float(root.get("ann_road_edge_inset", 0.0)),
-            float(root.get("ann_road_center_stripe", 0.09)),
-            float(root.get("ann_road_dash_len", 0.55)),
-            float(root.get("ann_road_gap_len", 0.5)),
-            bool(root.get("ann_road_dashes", True)),
-            bool(root.get("ann_road_round_caps", False)))
-
-
-def _build_road_children(root, col, name, spec, m_asph, m_paint, smooth):
-    (P0, view_n, width, edge_stripe, edge_inset, center_stripe, dash_len, gap_len,
-     dashes, round_caps) = spec
-    P = _smooth_road_points(P0, smooth, width)
+def _build_road_children(root, col, name, P, view_n, width, edge_stripe, edge_inset,
+                         center_stripe, dash_len, gap_len, dashes, round_caps, m_asph, m_paint):
+    """Build ribbon / stripes / dashes / caps along the already-sampled centre polyline P."""
     tangents, normals = _path_frames(P, view_n)
     half = width / 2.0
     cum = [0.0]
@@ -1149,11 +1273,15 @@ def _build_road_children(root, col, name, spec, m_asph, m_paint, smooth):
 
 
 def _rebuild_road(root):
-    """Regenerate road ribbon / edge stripes / dashes / caps from the stored click path
-    (used when Corner smooth changes). Reuses the same asphalt/paint materials so colours
-    and trim animation stay intact."""
+    """Rebuild the road ribbon / edge stripes / dashes / caps from its editable Bezier path
+    curve (current points + handles). Materials are reused so colours & the trim animation stay."""
     spec = _road_spec_from_root(root)
     if spec is None:
+        return
+    (_P0, view_n, width, edge_stripe, edge_inset, center_stripe, dash_len, gap_len,
+     dashes, round_caps) = spec
+    path = _ensure_road_path(root)
+    if path is None:
         return
     m_asph = m_paint = None
     for o in _iter_objs(root):
@@ -1165,9 +1293,18 @@ def _rebuild_road(root):
                 m_paint = o.data.materials[0]
     if m_asph is None or m_paint is None:
         return
+    P = _sample_path_from_curve(path, width)
+    if len(P) < 2:
+        return
     for o in [c for c in root.children if c.get("ann_role") in ("asphalt", "paint")]:
+        md = o.data if o.type == "MESH" else None
         try:
             bpy.data.objects.remove(o, do_unlink=True)
+        except Exception:
+            pass
+        try:
+            if md is not None and md.users == 0:
+                bpy.data.meshes.remove(md)
         except Exception:
             pass
     try:
@@ -1176,8 +1313,8 @@ def _rebuild_road(root):
         col = None
     if col is None:
         return
-    _build_road_children(root, col, root.name, spec, m_asph, m_paint,
-                         float(root.ann_road_smooth))
+    _build_road_children(root, col, root.name, P, view_n, width, edge_stripe, edge_inset,
+                         center_stripe, dash_len, gap_len, dashes, round_caps, m_asph, m_paint)
     apply_style(root)
 
 
@@ -1198,7 +1335,7 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
     root.location = (0, 0, 0)
     init_root(root, "road", color=color, accent=accent, width=0.04, anim=anim,
               duration=duration, alpha=1.0)
-    # store the road recipe so the Corner smooth slider can rebuild it later
+    # recipe props (widths etc.) + the edit-able Bezier path curve holds the centre line
     root["ann_road_pts"] = [v for p in P for v in (float(p.x), float(p.y), float(p.z))]
     root["ann_road_vn"] = [float(view_n.x), float(view_n.y), float(view_n.z)]
     root["ann_road_width"] = float(width)
@@ -1210,15 +1347,23 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
     root["ann_road_dashes"] = bool(dashes)
     root["ann_road_round_caps"] = bool(round_caps)
 
+    smooth = float(max(0.0, min(1.0, smooth)))
+    # setting the prop fires _cb_road_smooth -> _apply_road_smooth -> _ensure_road_path
+    # (creates the path curve with the right handles; geometry rebuild is a no-op until mats exist)
     try:
-        root.ann_road_smooth = float(max(0.0, min(1.0, smooth)))
+        root.ann_road_smooth = smooth
     except Exception:
         pass
+    path = _path_child(root)
+    if path is None:
+        path = _make_road_path_curve(name + "_path", root, P, smooth, col)
+    P_dense = _sample_path_from_curve(path, width)
+
     m_asph = make_emission_material(name + "_asphalt", accent[:3], 1.0, trim=True)
     m_paint = make_emission_material(name + "_paint", color[:3], 1.0, trim=True)
-    spec = _road_spec_from_root(root)
-    _build_road_children(root, col, name, spec, m_asph, m_paint, float(max(0.0, min(1.0, smooth))))
-
+    _build_road_children(root, col, name, P_dense, view_n, float(width), float(edge_stripe),
+                         float(edge_inset), float(center_stripe), float(dash_len), float(gap_len),
+                         bool(dashes), bool(round_caps), m_asph, m_paint)
     apply_style(root)
     if anim and anim != "NONE":
         apply_animation(root, anim, 0, duration)
@@ -1768,6 +1913,91 @@ class ANNOTATE_OT_road_draw(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _active_goal_roots(context, kind=None):
+    out = [o for o in context.selected_objects if "ann_kind" in o]
+    if not out and context.active_object is not None:
+        o = context.active_object
+        while o is not None:
+            if "ann_kind" in o:
+                out = [o]
+                break
+            o = o.parent
+    if kind:
+        out = [r for r in out if r.get("ann_kind") == kind]
+    return out
+
+
+class ANNOTATE_OT_edit_road_path(bpy.types.Operator):
+    bl_idname = "annotate.edit_road_path"
+    bl_label = "Edit Road Path"
+    bl_description = "Select this road's Bezier path curve and enter Edit Mode: move points, drag handles (V = handle type), then press 'Rebuild from path'"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        roots = _active_goal_roots(context, "road")
+        if not roots:
+            self.report({"WARNING"}, "Select a road first")
+            return {"CANCELLED"}
+        root = roots[0]
+        path = _path_child(root) or _ensure_road_path(root)
+        if path is None:
+            self.report({"WARNING"}, "This old road has no stored click path - redraw it")
+            return {"CANCELLED"}
+        try:
+            if context.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
+        try:
+            for o in list(context.selected_objects):
+                o.select_set(False)
+        except Exception:
+            pass
+        try:
+            path.hide_set(False)
+            path.hide_viewport = False
+        except Exception:
+            pass
+        try:
+            path.select_set(True)
+            context.view_layer.objects.active = path
+        except Exception:
+            pass
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+        except Exception:
+            pass
+        self.report({"INFO"}, "Edit the path curve, then press 'Rebuild from path'")
+        return {"FINISHED"}
+
+
+class ANNOTATE_OT_rebuild_road(bpy.types.Operator):
+    bl_idname = "annotate.rebuild_road"
+    bl_label = "Rebuild Road From Path"
+    bl_description = "Rebuild this road's asphalt, edge stripes, dashes, caps and trim wipe from its edited Bezier path curve"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        roots = _active_goal_roots(context, "road")
+        if not roots:
+            self.report({"WARNING"}, "Select a road first")
+            return {"CANCELLED"}
+        try:
+            if context.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
+        n = 0
+        for r in roots:
+            try:
+                _rebuild_road(r)
+                n += 1
+            except Exception as e:
+                self.report({"WARNING"}, f"Rebuild failed: {e}")
+        self.report({"INFO"}, f"Rebuilt {n} road(s) from path")
+        return {"FINISHED"}
+
+
 class ANNOTATE_OT_animate(bpy.types.Operator):
     bl_idname = "annotate.animate"
     bl_label = "Apply Animation"
@@ -1824,7 +2054,7 @@ def _cb_scale(self, context):
 def _cb_road_smooth(self, context):
     if self.get("ann_kind") == "road":
         try:
-            _rebuild_road(self)
+            _apply_road_smooth(self)
         except Exception:
             pass
 
@@ -1900,6 +2130,9 @@ class ANNOTATE_PT_main(bpy.types.Panel):
             c.prop(root, "ann_pill_scale", text="Pill size")
         if root.get("ann_kind") == "road":
             c.prop(root, "ann_road_smooth", text="Corner smooth (0 sharp - 1 bezier)")
+            rr = c.row(align=True)
+            rr.operator("annotate.edit_road_path", icon="EDIT", text="Edit path curve")
+            rr.operator("annotate.rebuild_road", icon="FILE_REFRESH", text="Rebuild from path")
         c.prop(root, "ann_text_scale", text="Text scale")
         c.prop(root, "ann_alpha", text="Plate opacity")
         row = c.row(align=True)
@@ -1925,6 +2158,8 @@ _CLASSES = (
     ANNOTATE_OT_badge,
     ANNOTATE_OT_pill,
     ANNOTATE_OT_road_draw,
+    ANNOTATE_OT_edit_road_path,
+    ANNOTATE_OT_rebuild_road,
     ANNOTATE_OT_animate,
     ANNOTATE_OT_clear_animation,
     ANNOTATE_PT_main,
