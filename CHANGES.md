@@ -44,6 +44,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Roads follow their Bezier path live + legacy roads become editable** — a 0.4 s watcher timer rebuilds any road whose path curve points/handles or path-object transform changed (so editing the curve and tabbing out updates the ribbon automatically; moving the path object moves the road); old roads with no stored recipe are reconstructed from their ribbon meshes (centre line, width, stripe widths/inset, dash width/length/gap, caps) and get a path curve on first Edit/Rebuild/smooth
 
+- [x] **Multi-line pill / dimension text** — new `Edit text (Enter = new line)` operator puts the label text object in Edit-Mode text editing (Enter creates a new line, Tab finishes); pill plate/border auto-fit width = longest line, height = (1.9 + (lines-1)) × base size with fixed corner radius, text stays centred; direct text edits sync back to `Label text` via the watcher timer
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)

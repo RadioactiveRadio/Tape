@@ -313,9 +313,15 @@ def _fit_pill_to_label(root):
                 cy = float(text.location.y) + base_ts * 0.02
         if base_ts <= 1e-5:
             return
-        tw = max(0.62 * base_ts * max(1, len(body)), 1.2 * base_ts)
+        lines = [l for l in str(body).split("\n")]
+        if not lines:
+            lines = [""]
+        nlines = max(1, len(lines))
+        longest = max([len(l) for l in lines] + [1])
+        tw = max(0.62 * base_ts * longest, 1.2 * base_ts)
         pw = tw + 2 * 0.72 * base_ts
-        ph = 1.9 * base_ts
+        ph = (1.9 + (nlines - 1) * 1.0) * base_ts
+        rad = min(ph / 2.0, 0.95 * base_ts)
         root["ann_pw"] = float(pw)
         root["ann_ph"] = float(ph)
         root["ann_ts"] = float(base_ts)
@@ -324,7 +330,7 @@ def _fit_pill_to_label(root):
             if o.type == "MESH" and role == "plate":
                 try:
                     me = o.data
-                    verts = rounded_rect_verts(pw, ph, ph / 2)
+                    verts = rounded_rect_verts(pw, ph, rad)
                     me.clear_geometry()
                     me.from_pydata(verts, [], [list(range(len(verts)))])
                     me.update()
@@ -332,7 +338,7 @@ def _fit_pill_to_label(root):
                     pass
             elif o.type == "CURVE" and role == "border":
                 try:
-                    bverts = rounded_rect_verts(pw, ph, ph / 2)
+                    bverts = rounded_rect_verts(pw, ph, rad)
                     bverts.append(bverts[0])
                     _reset_spline_pts(o.data, bverts)
                 except Exception:
@@ -1575,6 +1581,21 @@ def _road_watch_tick():
                     _rebuild_road(o)
                 except Exception:
                     pass
+            # pill / dimension: text edited directly in Edit Mode (Tab on the text object) -> sync + refit
+            for o in list(bpy.data.objects):
+                try:
+                    if o.get("ann_kind") not in ("pill", "dimension"):
+                        continue
+                    cur = str(o.ann_label)
+                    body = None
+                    for c in _iter_objs(o):
+                        if c.type == "FONT" and c.get("ann_role") == "text":
+                            body = str(c.data.body)
+                            break
+                    if body is not None and body != cur:
+                        o.ann_label = body
+                except Exception:
+                    pass
     except Exception:
         pass
     return 0.4
@@ -2179,6 +2200,51 @@ class ANNOTATE_OT_edit_road_path(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class ANNOTATE_OT_edit_label(bpy.types.Operator):
+    bl_idname = "annotate.edit_label"
+    bl_label = "Edit Label Text"
+    bl_description = "Edit the pill/dimension text in place: type normally, Enter starts a new line, Tab finishes — the pill auto-fits and the dimension line re-gaps"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        roots = [r for r in _active_goal_roots(context) if r.get("ann_kind") in ("pill", "dimension")]
+        if not roots:
+            self.report({"WARNING"}, "Select a pill or dimension first")
+            return {"CANCELLED"}
+        tx = None
+        for o in _iter_objs(roots[0]):
+            if o.type == "FONT" and o.get("ann_role") == "text":
+                tx = o
+                break
+        if tx is None:
+            self.report({"WARNING"}, "No text object found on this annotation")
+            return {"CANCELLED"}
+        try:
+            if context.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
+        try:
+            for o in list(context.selected_objects):
+                o.select_set(False)
+            tx.hide_set(False)
+            try:
+                tx.hide_viewport = False
+            except Exception:
+                pass
+            tx.select_set(True)
+            context.view_layer.objects.active = tx
+            bpy.ops.object.mode_set(mode="EDIT")
+        except Exception as e:
+            self.report({"WARNING"}, f"Could not enter text edit mode: {e}")
+            return {"CANCELLED"}
+        try:
+            context.workspace.status_text_set("Type text  |  Enter: new line  |  Tab: finish (pill auto-fits)")
+        except Exception:
+            pass
+        return {"FINISHED"}
+
+
 class ANNOTATE_OT_rebuild_road(bpy.types.Operator):
     bl_idname = "annotate.rebuild_road"
     bl_label = "Rebuild Road From Path"
@@ -2335,6 +2401,7 @@ class ANNOTATE_PT_main(bpy.types.Panel):
         c.prop(root, "ann_scale", text="Scale (whole group)")
         if root.get("ann_kind") in ("pill", "dimension"):
             c.prop(root, "ann_label", text="Label text")
+            c.operator("annotate.edit_label", icon="FONT_DATA", text="Edit text (Enter = new line)")
             c.prop(root, "ann_pill_scale", text="Pill size")
         if root.get("ann_kind") == "road":
             c.prop(root, "ann_road_smooth", text="Corner smooth (0 sharp - 1 bezier)")
@@ -2367,6 +2434,7 @@ _CLASSES = (
     ANNOTATE_OT_pill,
     ANNOTATE_OT_road_draw,
     ANNOTATE_OT_edit_road_path,
+    ANNOTATE_OT_edit_label,
     ANNOTATE_OT_rebuild_road,
     ANNOTATE_OT_animate,
     ANNOTATE_OT_clear_animation,
