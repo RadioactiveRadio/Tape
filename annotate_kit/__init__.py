@@ -24,6 +24,7 @@ DEF_CREAM = (1.0, 0.965, 0.894, 1.0)   # #FFF6E4
 DEF_PLATE = (0.031, 0.043, 0.059)      # #080B0F
 DEF_WHITE = (0.94, 0.94, 0.94, 1.0)
 DEF_ASPHALT = (0.045, 0.045, 0.05, 1.0)
+DEF_FILL_GREEN = (0.13, 0.62, 0.34)       # transparent green plot fill
 
 FONT_CANDIDATES = [
     "/home/radio/.local/share/fonts/Poppins/Poppins_SemiBold.20.ttf",
@@ -509,6 +510,9 @@ def init_root(root, kind, color=DEF_GOLD, accent=DEF_CREAM, width=0.04, anim="DR
         root.ann_label = ""
         root.ann_pill_scale = 1.0
         root.ann_road_smooth = 0.0
+        root.ann_fill = False
+        root.ann_fill_opacity = 0.30
+        root.ann_fill_color = (DEF_FILL_GREEN[0], DEF_FILL_GREEN[1], DEF_FILL_GREEN[2])
     except Exception:
         pass
 
@@ -517,6 +521,155 @@ def _iter_objs(root):
     yield root
     for c in root.children_recursive:
         yield c
+
+
+def _fill_child(root):
+    try:
+        for c in root.children:
+            if c.get("ann_role") == "fill" and c.type == "MESH":
+                return c
+    except Exception:
+        pass
+    return None
+
+
+def _fill_curve_sig(root):
+    try:
+        sp = root.data.splines[0]
+        return tuple(round(v, 4) for bp in sp.bezier_points for v in (
+            bp.co.x, bp.co.y, bp.co.z,
+            bp.handle_left.x, bp.handle_left.y, bp.handle_left.z,
+            bp.handle_right.x, bp.handle_right.y, bp.handle_right.z))
+    except Exception:
+        return None
+
+
+_fill_sig = {}
+
+
+def _sample_boundary_loop(root, segs=12):
+    """Dense polyline along the boundary curve's current Bezier points + handles (closed loop)."""
+    out = []
+    try:
+        sp = root.data.splines[0]
+        bps = sp.bezier_points
+        n = len(bps)
+    except Exception:
+        return out
+    if n < 2:
+        return out
+    for i in range(n - 1):
+        P0 = bps[i].co
+        H0 = bps[i].handle_right
+        P3 = bps[i + 1].co
+        H1 = bps[i + 1].handle_left
+        for k in range(segs):
+            t = k / segs
+            u = 1.0 - t
+            out.append((P0 * (u * u * u) + H0 * (3 * u * u * t) + H1 * (3 * u * t * t) + P3 * (t * t * t)).copy())
+    try:
+        last = bps[-1].co.copy()
+        if not out or (last - out[0]).length > 1e-5:
+            out.append(last)
+    except Exception:
+        pass
+    cleaned = []
+    for p in out:
+        if not cleaned or (p - cleaned[-1]).length > 1e-5:
+            cleaned.append(p)
+    if len(cleaned) > 1 and (cleaned[0] - cleaned[-1]).length < 1e-5:
+        cleaned.pop()
+    return cleaned
+
+
+def _update_fill_geometry(root):
+    """Rebuild the fill polygon mesh from the boundary's current Bezier points + handles
+    (triangulated with mathutils tessellate_polygon), offset a hair along the face normal."""
+    ob = _fill_child(root)
+    if ob is None or ob.type != "MESH":
+        return False
+    pts = _sample_boundary_loop(root)
+    if len(pts) < 3:
+        return False
+    nx = ny = nz = 0.0
+    m = len(pts)
+    for i in range(m):
+        a = pts[i]
+        b = pts[(i + 1) % m]
+        nx += (a.y - b.y) * (a.z + b.z)
+        ny += (a.z - b.z) * (a.x + b.x)
+        nz += (a.x - b.x) * (a.y + b.y)
+    nrm = Vector((nx, ny, nz))
+    if nrm.length < 1e-9:
+        nrm = Vector((0.0, 0.0, 1.0))
+    nrm.normalize()
+    if nrm.z < 0:
+        nrm = -nrm
+    off = nrm * 0.0012
+    verts = [(p.x + off.x, p.y + off.y, p.z + off.z) for p in pts]
+    tris = []
+    try:
+        from mathutils.geometry import tessellate_polygon
+        tris = [tuple(int(k) for k in t) for t in tessellate_polygon([pts])]
+    except Exception:
+        tris = []
+    if not tris:
+        tris = [tuple(range(len(verts)))]
+    me = ob.data
+    try:
+        me.clear_geometry()
+        me.from_pydata(verts, [], tris)
+        me.update()
+    except Exception:
+        return False
+    try:
+        _fill_sig[root.name] = _fill_curve_sig(root)
+    except Exception:
+        pass
+    return True
+
+
+def _ensure_fill_child(root):
+    """Create (or return) the transparent-green fill polygon child of a plot outline.
+    The mesh is rebuilt from the boundary curve's live Bezier points + handles, so it
+    follows whenever points or handles are moved (see the watcher tick)."""
+    if root is None or root.get("ann_kind") != "boundary":
+        return None
+    ch = _fill_child(root)
+    if ch is not None:
+        return ch
+    col = None
+    try:
+        if len(root.users_collection):
+            col = root.users_collection[0]
+    except Exception:
+        col = None
+    if col is None:
+        return None
+    name = root.name + "_fill"
+    try:
+        fcol = tuple(root.ann_fill_color)[:3]
+    except Exception:
+        fcol = DEF_FILL_GREEN
+    try:
+        fop = float(root.ann_fill_opacity)
+    except Exception:
+        fop = 0.30
+    mat = make_emission_material(name, fcol, fop)
+    me = bpy.data.meshes.new(name + "_mesh")
+    me.materials.append(mat)
+    ob = bpy.data.objects.new(name, me)
+    col.objects.link(ob)
+    ob["ann_role"] = "fill"
+    ob.parent = root
+    ob.matrix_parent_inverse = Matrix.Identity(4)
+    ob.location = (0.0, 0.0, 0.0)
+    try:
+        ob.hide_select = True
+    except Exception:
+        pass
+    _update_fill_geometry(root)
+    return ob
 
 
 def apply_style(root):
@@ -530,6 +683,12 @@ def apply_style(root):
         alpha = float(root.ann_alpha)
         text_scale = float(root.ann_text_scale)
         text_color = tuple(root.ann_text_color)[:3]
+        try:
+            fill_color = tuple(root.ann_fill_color)[:3]
+            fill_opacity = float(root.ann_fill_opacity)
+        except Exception:
+            fill_color = DEF_FILL_GREEN
+            fill_opacity = 0.30
     except Exception:
         return
     kind = root.get("ann_kind", "")
@@ -565,6 +724,9 @@ def apply_style(root):
                     set_material_color(mat, color)
                 elif role == "asphalt":
                     set_material_color(mat, accent)
+                elif role == "fill":
+                    set_material_color(mat, fill_color)
+                    set_material_alpha(mat, fill_opacity)
                 elif role == "bead":
                     set_material_color(mat, accent)
                 elif role == "bead_core":
@@ -576,6 +738,17 @@ def apply_style(root):
             o["ann_text_base"] = base
             try:
                 o.data.size = max(0.001, base * text_scale)
+            except Exception:
+                pass
+        if role == "fill":
+            try:
+                show = bool(root.ann_fill) if kind == "boundary" else False
+            except Exception:
+                show = False
+            try:
+                o.hide_viewport = not show
+                o.hide_render = not show
+                o.hide_set(not show)
             except Exception:
                 pass
         if role in ("bead_ring", "bead", "bead_core"):
@@ -602,6 +775,19 @@ def apply_style(root):
             o.delta_scale = (ps, ps, ps)
     if kind == "dimension":
         _regap_dim_line(root)
+    if kind == "boundary":
+        try:
+            fill_on = bool(root.ann_fill)
+        except Exception:
+            fill_on = False
+        if fill_on:
+            try:
+                had = _fill_child(root) is not None
+                ch = _ensure_fill_child(root)
+                if ch is not None and not had:
+                    apply_style(root)
+            except Exception:
+                pass
     _ = kind
 
 
@@ -609,7 +795,8 @@ def apply_style(root):
 # Builders
 # ----------------------------------------------------------------------------
 def build_boundary(context, points, closed=True, width=0.04, color=DEF_GOLD, accent=DEF_CREAM,
-                   name="PlotOutline", beads=True, anim="DRAW", duration=1.0, bead_size=1.0):
+                   name="PlotOutline", beads=True, anim="DRAW", duration=1.0, bead_size=1.0,
+                   fill=False, fill_opacity=0.30, fill_color=DEF_FILL_GREEN):
     col = _collection(context)
     rv3d_q, _ = _view_quat(context)
     z = float(points[0][2]) if len(points[0]) > 3 else points[0][2]
@@ -624,6 +811,12 @@ def build_boundary(context, points, closed=True, width=0.04, color=DEF_GOLD, acc
     root = ob
     init_root(root, "boundary", color=color, accent=accent, width=width, anim=anim, duration=duration,
               bead_size=bead_size)
+    try:
+        root.ann_fill_color = (float(fill_color[0]), float(fill_color[1]), float(fill_color[2]))
+        root.ann_fill_opacity = float(fill_opacity)
+        root.ann_fill = bool(fill)
+    except Exception:
+        pass
 
     if beads and closed:
         # Beads are vertex-parented to the curve's control points (parent_vertices = point index),
@@ -1581,6 +1774,18 @@ def _road_watch_tick():
                     _rebuild_road(o)
                 except Exception:
                     pass
+            # plot outline fills: follow Bezier point/handle edits of the boundary
+            for o in list(bpy.data.objects):
+                try:
+                    if o.get("ann_kind") != "boundary":
+                        continue
+                    if _fill_child(o) is None:
+                        continue
+                    sig = _fill_curve_sig(o)
+                    if sig is not None and _fill_sig.get(o.name) != sig:
+                        _update_fill_geometry(o)
+                except Exception:
+                    pass
             # pill / dimension: text edited directly in Edit Mode (Tab on the text object) -> sync + refit
             for o in list(bpy.data.objects):
                 try:
@@ -1652,6 +1857,12 @@ def clear_animation(root, reset=True):
                 for mat in o.data.materials:
                     if mat is not None and role in ("plate",):
                         set_material_alpha(mat, base_alpha)
+                    if mat is not None and role == "fill":
+                        try:
+                            fop = float(root.ann_fill_opacity)
+                        except Exception:
+                            fop = 0.30
+                        set_material_alpha(mat, fop)
                     if mat is not None and mat.use_nodes and mat.node_tree is not None:
                         tv = mat.node_tree.nodes.get("AnnTrim")
                         if tv is not None:
@@ -1766,6 +1977,29 @@ def apply_animation(root, mode=None, start_frame=None, duration=None, delay=None
                 o.keyframe_insert("scale", frame=max(start, t_pop - 1))
                 o.scale = (1.0, 1.0, 1.0)
                 o.keyframe_insert("scale", frame=t_pop + 2)
+        # fill: fade from transparent to its opacity across the draw duration
+        for o in _iter_objs(root):
+            if o.get("ann_role") == "fill" and o.type == "MESH" and o.data is not None:
+                done = False
+                for mat in o.data.materials:
+                    if mat is None or not mat.use_nodes or mat.node_tree is None:
+                        continue
+                    nt = mat.node_tree
+                    tv = nt.nodes.get("AnnAlpha")
+                    if tv is None:
+                        continue
+                    try:
+                        tgt = float(root.ann_fill_opacity)
+                    except Exception:
+                        tgt = 0.30
+                    tv.outputs[0].default_value = 0.0
+                    nt.keyframe_insert('nodes["AnnAlpha"].outputs[0].default_value', frame=start)
+                    tv.outputs[0].default_value = tgt
+                    nt.keyframe_insert('nodes["AnnAlpha"].outputs[0].default_value', frame=end)
+                    done = True
+                    break
+                if done:
+                    break
         # for objects without a line or trim material (pill/badge), fall back to popping the root
         if not has_line and not has_trim:
             def key_scale(v, f):
@@ -1791,6 +2025,8 @@ class ANNOTATE_OT_boundary(bpy.types.Operator):
     accent: bpy.props.FloatVectorProperty(name="Text/bead color", subtype="COLOR", size=3, default=DEF_CREAM[:3])
     beads: bpy.props.BoolProperty(name="Vertex beads", default=True)
     bead_size: bpy.props.FloatProperty(name="Bead size", default=1.0, min=0.1, soft_max=6.0)
+    fill: bpy.props.BoolProperty(name="Fill (transparent green)", default=False)
+    fill_opacity: bpy.props.FloatProperty(name="Fill opacity", default=0.30, min=0.0, max=1.0)
     animate: bpy.props.BoolProperty(name="Animate draw-on", default=True)
     duration: bpy.props.FloatProperty(name="Animation duration (s)", default=1.0, min=0.05)
     pts_json: bpy.props.StringProperty(options={"HIDDEN"}, default="")
@@ -1813,6 +2049,7 @@ class ANNOTATE_OT_boundary(bpy.types.Operator):
             accent=(self.accent[0], self.accent[1], self.accent[2], 1.0),
             beads=self.beads, anim=("DRAW" if self.animate else "NONE"), duration=self.duration,
             name="PlotOutline", bead_size=self.bead_size,
+            fill=self.fill, fill_opacity=self.fill_opacity,
         )
         return {"FINISHED"}
 
@@ -1898,7 +2135,8 @@ class ANNOTATE_OT_boundary(bpy.types.Operator):
                        color=(self.color[0], self.color[1], self.color[2], 1.0),
                        accent=(self.accent[0], self.accent[1], self.accent[2], 1.0),
                        beads=self.beads, anim=("DRAW" if self.animate else "NONE"), duration=self.duration,
-                       name="PlotOutline", bead_size=self.bead_size)
+                       name="PlotOutline", bead_size=self.bead_size,
+                       fill=self.fill, fill_opacity=self.fill_opacity)
         return {"FINISHED"}
 
 
@@ -2403,6 +2641,16 @@ class ANNOTATE_PT_main(bpy.types.Panel):
             c.prop(root, "ann_label", text="Label text")
             c.operator("annotate.edit_label", icon="FONT_DATA", text="Edit text (Enter = new line)")
             c.prop(root, "ann_pill_scale", text="Pill size")
+        if root.get("ann_kind") == "boundary":
+            rr = c.row(align=True)
+            rr.prop(root, "ann_fill", text="Fill")
+            rr.prop(root, "ann_fill_opacity", text="Opacity")
+            try:
+                fill_on = bool(root.ann_fill)
+            except Exception:
+                fill_on = False
+            if fill_on:
+                c.prop(root, "ann_fill_color", text="Fill color")
         if root.get("ann_kind") == "road":
             c.prop(root, "ann_road_smooth", text="Corner smooth (0 sharp - 1 bezier)")
             rr = c.row(align=True)
@@ -2445,6 +2693,7 @@ _PROPS = [
     "ann_kind",
     "ann_color", "ann_accent", "ann_width", "ann_text_scale", "ann_alpha", "ann_bead_size",
     "ann_text_color", "ann_beads", "ann_scale", "ann_label", "ann_pill_scale", "ann_road_smooth",
+    "ann_fill", "ann_fill_opacity", "ann_fill_color",
     "ann_anim_mode", "ann_anim_duration", "ann_anim_delay",
 ]
 
@@ -2478,6 +2727,13 @@ def register():
         name="Pill size", default=1.0, min=0.05, soft_max=8.0, update=_cb_style)
     bpy.types.Object.ann_road_smooth = bpy.props.FloatProperty(
         name="Corner smooth", default=0.0, min=0.0, max=1.0, update=_cb_road_smooth)
+    bpy.types.Object.ann_fill = bpy.props.BoolProperty(
+        name="Fill", default=False, update=_cb_style)
+    bpy.types.Object.ann_fill_opacity = bpy.props.FloatProperty(
+        name="Fill opacity", default=0.30, min=0.0, max=1.0, update=_cb_style)
+    bpy.types.Object.ann_fill_color = bpy.props.FloatVectorProperty(
+        name="Fill color", subtype="COLOR", size=3,
+        default=(DEF_FILL_GREEN[0], DEF_FILL_GREEN[1], DEF_FILL_GREEN[2]), update=_cb_style)
     bpy.types.Object.ann_anim_mode = bpy.props.EnumProperty(
         name="Animation",
         items=[

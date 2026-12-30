@@ -46,6 +46,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Multi-line pill / dimension text** — new `Edit text (Enter = new line)` operator puts the label text object in Edit-Mode text editing (Enter creates a new line, Tab finishes); pill plate/border auto-fit width = longest line, height = (1.9 + (lines-1)) × base size with fixed corner radius, text stays centred; direct text edits sync back to `Label text` via the watcher timer
 
+- [x] **Plot outline transparent green fill** — `Fill` (F9 + panel checkbox), `Fill opacity` (0.30), `Fill color` (green); triangulated polygon child (`<outline>_fill`, emission+Transparent BLENDED, offset 0.0012 above the outline plane along the face normal) rebuilt from the boundary's live Bezier samples via mathutils.tessellate_polygon by the watcher when points/handles change; fades in during Draw-on and survives Clear (alpha reset)
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)
