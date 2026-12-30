@@ -48,6 +48,9 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Plot outline transparent green fill** — `Fill` (F9 + panel checkbox), `Fill opacity` (0.30), `Fill color` (green); triangulated polygon child (`<outline>_fill`, emission+Transparent BLENDED, offset 0.0012 above the outline plane along the face normal) rebuilt from the boundary's live Bezier samples via mathutils.tessellate_polygon by the watcher when points/handles change; fades in during Draw-on and survives Clear (alpha reset)
 
+- [x] **Renamed in UI to Tape** — sidebar category/tab `Tape`, panel label `Tape`, panel header `Tape: <name>`, `bl_info` name/location updated (internal id/operator ids stay `annotate_kit` / `annotate.*`)
+- [x] **Navigate while drawing** — Plot Outline, Dimension and Road click modals pass MMB (orbit / Shift pan / Ctrl zoom), wheel zoom and trackpad events through to Blender
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)

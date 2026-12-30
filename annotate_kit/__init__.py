@@ -1,10 +1,10 @@
 bl_info = {
-    "name": "Annotation Toolkit",
-    "author": "Hermes",
+    "name": "Tape",
+    "author": "radio",
     "version": (1, 0, 0),
     "blender": (4, 2, 0),
-    "location": "3D Viewport > Sidebar (N) > Annotate",
-    "description": "Draw animated plot boundaries, dimensions with labels, text badges, pills and road strips.",
+    "location": "3D Viewport > Sidebar (N) > Tape",
+    "description": "Tape — draw animated plot boundaries, dimensions with labels, text badges, pills and road strips.",
     "category": "3D View",
 }
 
@@ -2082,10 +2082,13 @@ class ANNOTATE_OT_boundary(bpy.types.Operator):
         self._tmp = tmp
         context.window_manager.modal_handler_add(self)
         context.workspace.status_text_set(
-            "Click: add point | Enter/RMB: finish | Backspace: remove last | C: closed/open | Esc: cancel")
+            "Click: add point | Enter/RMB: finish | Backspace: remove last | C: closed/open | MMB/wheel: navigate view | Esc: cancel")
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
+        # let Blender navigate the view: MMB orbit / Shift-MMB pan / Ctrl-MMB zoom + wheel zoom
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE", "TRACKPADPAN", "TRACKPADZOOM"}:
+            return {"PASS_THROUGH"}
         if event.type in {"ESC"}:
             tmp = getattr(self, "_tmp", None)
             if tmp is not None:
@@ -2195,6 +2198,9 @@ class ANNOTATE_OT_dimension(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
+        # let Blender navigate the view: MMB orbit / Shift-MMB pan / Ctrl-MMB zoom + wheel zoom
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE", "TRACKPADPAN", "TRACKPADZOOM"}:
+            return {"PASS_THROUGH"}
         if event.type == "ESC":
             self._cleanup(context)
             return {"CANCELLED"}
@@ -2340,10 +2346,13 @@ class ANNOTATE_OT_road_draw(bpy.types.Operator):
         self._tmp = tmp
         context.window_manager.modal_handler_add(self)
         context.workspace.status_text_set(
-            "Click: add path point | Enter/RMB: finish road | Backspace: remove last | Esc: cancel")
+            "Click: add path point | Enter/RMB: finish road | Backspace: remove last | MMB/wheel: navigate view | Esc: cancel")
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
+        # let Blender navigate the view: MMB orbit / Shift-MMB pan / Ctrl-MMB zoom + wheel zoom
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE", "TRACKPADPAN", "TRACKPADZOOM"}:
+            return {"PASS_THROUGH"}
         if event.type == "ESC":
             self._cleanup(context)
             return {"CANCELLED"}
@@ -2596,11 +2605,11 @@ def _cb_reanimate(self, context):
 # Panel
 # ----------------------------------------------------------------------------
 class ANNOTATE_PT_main(bpy.types.Panel):
-    bl_label = "Annotation Toolkit"
+    bl_label = "Tape"
     bl_idname = "ANNOTATE_PT_main"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Annotate"
+    bl_category = "Tape"
 
     def draw(self, context):
         layout = self.layout
@@ -2630,7 +2639,7 @@ class ANNOTATE_PT_main(bpy.types.Panel):
         if root is None:
             return
         box = layout.box()
-        box.label(text=f"Annotation: {root.name} ({root.get('ann_kind', '')})")
+        box.label(text=f"Tape: {root.name} ({root.get('ann_kind', '')})")
         c = box.column(align=True)
         c.prop(root, "ann_color", text="Line / accent color")
         c.prop(root, "ann_text_color", text="Text color")

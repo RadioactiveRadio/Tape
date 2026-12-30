@@ -2,7 +2,7 @@
 
 Repo: <https://github.com/RadioactiveRadio/Tape> — personal tool, no releases, pull requests disabled.
 
-Formerly installed as *Annotation Toolkit* (`annotate_kit`). A small personal Blender add-on for drawing animated plot outlines, dimension labels, badges, pills and road strips.
+Now branded **Tape** everywhere in the UI: sidebar tab **Tape**, panel title **Tape**, header `Tape: <object>`. (Installed as the Blender extension id `annotate_kit`, formerly *Annotation Toolkit*.) A small personal Blender add-on for drawing animated plot outlines, dimension labels, badges, pills and road strips.
 
 Draw animated plot outlines, dimension labels, text badges, pills and road strips directly in the 3D Viewport.
 
@@ -11,7 +11,7 @@ To use elsewhere: **Edit ▸ Preferences ▸ Add-ons ▸ ⌄ ▸ Install from Di
 
 ## Where it lives
 
-3D Viewport ▸ **N** sidebar ▸ **Annotate** tab.
+3D Viewport ▸ **N** sidebar ▸ **Tape** tab.
 
 ### Draw (point tools — mouse clicks in the viewport)
 
