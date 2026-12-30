@@ -354,6 +354,90 @@ def _fit_pill_to_label(root):
     _regap_dim_line(root)
 
 
+def _reset_bezier_line(cu, a, b):
+    """Make `cu` a single 2-point straight BEZIER spline from a to b (trim-able bevel_factor)."""
+    while len(cu.splines):
+        cu.splines.remove(cu.splines[0])
+    sp = cu.splines.new("BEZIER")
+    sp.bezier_points.add(1)
+    A_ = Vector(a)
+    B_ = Vector(b)
+    p0 = sp.bezier_points[0]
+    p1 = sp.bezier_points[1]
+    p0.co = A_
+    p1.co = B_
+    for bp in (p0, p1):
+        bp.handle_left_type = "FREE"
+        bp.handle_right_type = "FREE"
+    p0.handle_left = A_
+    p0.handle_right = A_ + (B_ - A_) / 3.0
+    p1.handle_right = B_
+    p1.handle_left = B_ - (B_ - A_) / 3.0
+    sp.use_cyclic_u = False
+
+
+def _fit_callout(root):
+    """Auto-layout a Building Callout: the text box fits the current label (width = longest
+    line, height = line count); the leader line runs from the clicked point up to the box's
+    bottom centre (so it lengthens as the box grows with new lines); anchor dot stays at origin."""
+    if root is None or root.get("ann_kind") != "callout":
+        return
+    text = None
+    for o in _iter_objs(root):
+        if o.type == "FONT" and o.get("ann_role") == "text":
+            text = o
+            break
+    if text is None:
+        return
+    try:
+        ts = float(text.data.size)
+        body = str(text.data.body or "")
+    except Exception:
+        return
+    if ts <= 1e-5:
+        return
+    lines = body.split("\n")
+    nlines = max(1, len(lines))
+    longest = max([len(l) for l in lines] + [1])
+    tw = max(0.62 * ts * longest, 1.2 * ts)
+    pw = tw + 2 * 0.72 * ts
+    ph = (1.9 + (nlines - 1) * 1.0) * ts
+    rad = min(ph / 2.0, 0.95 * ts)
+    gap = 0.55 * ts
+    box_bottom = gap + ph
+    cy = box_bottom + ph * 0.5
+    for o in _iter_objs(root):
+        role = o.get("ann_role")
+        if o.type == "MESH" and role == "plate":
+            try:
+                me = o.data
+                verts = rounded_rect_verts(pw, ph, rad)
+                me.clear_geometry()
+                me.from_pydata(verts, [], [list(range(len(verts)))])
+                me.update()
+                o.location = (0.0, cy, -0.001)
+            except Exception:
+                pass
+        elif o.type == "CURVE" and role == "border":
+            try:
+                bverts = rounded_rect_verts(pw, ph, rad)
+                bverts.append(bverts[0])
+                _reset_spline_pts(o.data, bverts)
+                o.location = (0.0, cy, 0.0)
+            except Exception:
+                pass
+        elif o.type == "FONT" and role == "text":
+            try:
+                o.location = (0.0, cy - ts * 0.02, 0.002)
+            except Exception:
+                pass
+        elif o.type == "CURVE" and role == "line":
+            try:
+                _reset_bezier_line(o.data, (0.0, 0.0, 0.0), (0.0, box_bottom, 0.0))
+            except Exception:
+                pass
+
+
 def _regap_dim_line(root):
     """Break the thin dimension line around pill width * Pill size (line width/ticks untouched)."""
     if root is None or root.get("ann_kind") != "dimension" or "ann_L" not in root:
@@ -788,6 +872,11 @@ def apply_style(root):
                     apply_style(root)
             except Exception:
                 pass
+    if kind == "callout":
+        try:
+            _fit_callout(root)
+        except Exception:
+            pass
     _ = kind
 
 
@@ -1105,6 +1194,82 @@ def build_badge(context, value="153", unit="sq. yd", location=None, size=1.0, wi
         rule.matrix_parent_inverse = Matrix.Identity(4)
         rule.location = (0, 0, 0.003)
     apply_style(root)
+    if anim and anim != "NONE":
+        apply_animation(root, anim, 0, duration)
+    return root
+
+
+def build_callout(context, point, label="Building", size=0.42, width=0.05, color=DEF_GOLD,
+                  text_color=DEF_CREAM, name="Callout", anim="DRAW", duration=1.0):
+    """Building Callout: anchor dot at the clicked point, leader line going up to an
+    auto-fitting text box (box + line reshape with text length / new lines)."""
+    col = _collection(context)
+    q, _ = _view_quat(context)
+    root = bpy.data.objects.new(name, None)
+    col.objects.link(root)
+    root.empty_display_size = 0.15
+    root.location = (float(point[0]), float(point[1]), float(point[2]) if len(point) > 2 else 0.0)
+    root.rotation_mode = "QUATERNION"
+    root.rotation_quaternion = q
+    init_root(root, "callout", color=color, accent=color, width=width, anim=anim,
+              duration=duration, alpha=0.78, text_color=text_color)
+
+    m_plate = make_emission_material(name + "_plate", DEF_PLATE, 0.78)
+    m_border = make_emission_material(name + "_border", color)
+    m_line = make_emission_material(name + "_line", color)
+    m_text = make_emission_material(name + "_text", text_color)
+    m_ring = make_emission_material(name + "_ring", (0.02, 0.02, 0.02))
+    m_dot = make_emission_material(name + "_dot", color)
+
+    plate = _mesh_obj(name + "_plate",
+                      [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.1, 0.1, 0.0), (0.0, 0.1, 0.0)],
+                      [(0, 1, 2, 3)], m_plate, col)
+    plate["ann_role"] = "plate"
+    plate.parent = root
+    plate.matrix_parent_inverse = Matrix.Identity(4)
+
+    border = _curve_obj(name + "_border", [(0, 0, 0), (0.1, 0, 0), (0.1, 0.1, 0)], False,
+                        width * 0.5 * 0.72, m_border, col, cyclic=False)
+    border["ann_role"] = "border"
+    border.parent = root
+    border.matrix_parent_inverse = Matrix.Identity(4)
+
+    # Bezier line so bevel_factor_end trimming works (Draw-on = trim up)
+    line = _bezier_curve_obj(name + "_line", [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0)], False,
+                             width * 0.5, m_line, col)
+    line["ann_role"] = "line"
+    line.parent = root
+    line.matrix_parent_inverse = Matrix.Identity(4)
+
+    tx = _make_text(name + "_text", label, size, m_text, col)
+    tx["ann_role"] = "text"
+    tx["ann_text_base"] = size
+    tx.parent = root
+    tx.matrix_parent_inverse = Matrix.Identity(4)
+
+    # anchor dot at the clicked point: dark ring + gold disc + dark core (scaled by Bead size)
+    for tag, rad, mat, role, zoff in (
+        ("ring", size * 0.26, m_ring, "bead_ring", 0.0012),
+        ("dot", size * 0.17, m_dot, "bead", 0.0016),
+        ("core", size * 0.07, m_ring, "bead_core", 0.002),
+    ):
+        verts, faces = _disc_mesh(f"{name}_{tag}", rad)
+        bo = _mesh_obj(f"{name}_{tag}", verts, faces, mat, col)
+        bo["ann_role"] = role
+        bo.parent = root
+        bo.matrix_parent_inverse = Matrix.Identity(4)
+        bo.location = (0.0, 0.0, zoff)
+        try:
+            bo.hide_select = True
+        except Exception:
+            pass
+
+    try:
+        root.ann_label = str(label)
+    except Exception:
+        pass
+    apply_style(root)
+    _fit_callout(root)
     if anim and anim != "NONE":
         apply_animation(root, anim, 0, duration)
     return root
@@ -1789,7 +1954,7 @@ def _road_watch_tick():
             # pill / dimension: text edited directly in Edit Mode (Tab on the text object) -> sync + refit
             for o in list(bpy.data.objects):
                 try:
-                    if o.get("ann_kind") not in ("pill", "dimension"):
+                    if o.get("ann_kind") not in ("pill", "dimension", "callout"):
                         continue
                     cur = str(o.ann_label)
                     body = None
@@ -2403,6 +2568,53 @@ def _active_goal_roots(context, kind=None):
     return out
 
 
+class ANNOTATE_OT_callout(bpy.types.Operator):
+    bl_idname = "annotate.callout"
+    bl_label = "Building Callout"
+    bl_description = "Click a building to drop a point: a leader line rises to an auto-fitting text box (box + line follow text length and new lines; use Edit text for Enter = new line). Animate: line trims up, box pops"
+    bl_options = {"REGISTER", "UNDO"}
+
+    label: bpy.props.StringProperty(name="Text", default="Building")
+    size: bpy.props.FloatProperty(name="Text size", default=0.42, min=0.05, soft_max=4.0)
+    width: bpy.props.FloatProperty(name="Line width", default=0.05, min=0.0005, soft_max=1.0)
+    color: bpy.props.FloatVectorProperty(name="Line / border color", subtype="COLOR", size=3, default=DEF_GOLD[:3])
+    text_color: bpy.props.FloatVectorProperty(name="Text color", subtype="COLOR", size=3, default=DEF_CREAM[:3])
+    animate: bpy.props.BoolProperty(name="Animate (line trim + box pop)", default=True)
+    duration: bpy.props.FloatProperty(name="Animation duration (s)", default=1.0, min=0.05)
+    loc_json: bpy.props.StringProperty(options={"HIDDEN"}, default="")
+
+    def _make(self, context, p):
+        self.loc_json = _pts_to_json([p])
+        build_callout(context, p, label=self.label, size=self.size, width=self.width,
+                      color=(self.color[0], self.color[1], self.color[2], 1.0),
+                      text_color=(self.text_color[0], self.text_color[1], self.text_color[2], 1.0),
+                      anim=("DRAW" if self.animate else "NONE"), duration=self.duration)
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        context.window_manager.modal_handler_add(self)
+        context.workspace.status_text_set(
+            "Click a building to place the callout point | MMB/wheel: navigate view | Esc: cancel")
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        # let Blender navigate the view: MMB orbit / Shift-MMB pan / Ctrl-MMB zoom + wheel zoom
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "WHEELINMOUSE", "WHEELOUTMOUSE", "TRACKPADPAN", "TRACKPADZOOM"}:
+            return {"PASS_THROUGH"}
+        if event.type == "ESC":
+            context.workspace.status_text_set(None)
+            return {"CANCELLED"}
+        if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            context.workspace.status_text_set(None)
+            return self._make(context, _ray_point(context, event))
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        pts = _pts_from_json(self.loc_json)
+        p = pts[0] if pts else context.scene.cursor.location.copy()
+        return self._make(context, p)
+
+
 class ANNOTATE_OT_edit_road_path(bpy.types.Operator):
     bl_idname = "annotate.edit_road_path"
     bl_label = "Edit Road Path"
@@ -2454,7 +2666,7 @@ class ANNOTATE_OT_edit_label(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        roots = [r for r in _active_goal_roots(context) if r.get("ann_kind") in ("pill", "dimension")]
+        roots = [r for r in _active_goal_roots(context) if r.get("ann_kind") in ("pill", "dimension", "callout")]
         if not roots:
             self.report({"WARNING"}, "Select a pill or dimension first")
             return {"CANCELLED"}
@@ -2589,6 +2801,7 @@ def _cb_label(self, context):
         except Exception:
             pass
         _fit_pill_to_label(self)
+        _fit_callout(self)
         apply_style(self)
 
 
@@ -2617,6 +2830,7 @@ class ANNOTATE_PT_main(bpy.types.Panel):
         col.label(text="Draw (click points):")
         col.operator("annotate.boundary", icon="GREASEPENCIL", text="Plot Outline")
         col.operator("annotate.dimension", icon="ARROW_LEFTRIGHT", text="Dimension (2 clicks)")
+        col.operator("annotate.callout", icon="PINNED", text="Building Callout")
         box = layout.box()
         box.label(text="Presets (at 3D cursor, flat on XY):")
         row = box.row(align=True)
@@ -2646,10 +2860,11 @@ class ANNOTATE_PT_main(bpy.types.Panel):
         c.prop(root, "ann_accent", text="Beads / asphalt color")
         c.prop(root, "ann_width", text="Line width")
         c.prop(root, "ann_scale", text="Scale (whole group)")
-        if root.get("ann_kind") in ("pill", "dimension"):
+        if root.get("ann_kind") in ("pill", "dimension", "callout"):
             c.prop(root, "ann_label", text="Label text")
             c.operator("annotate.edit_label", icon="FONT_DATA", text="Edit text (Enter = new line)")
-            c.prop(root, "ann_pill_scale", text="Pill size")
+            if root.get("ann_kind") in ("pill", "dimension"):
+                c.prop(root, "ann_pill_scale", text="Pill size")
         if root.get("ann_kind") == "boundary":
             rr = c.row(align=True)
             rr.prop(root, "ann_fill", text="Fill")
@@ -2690,6 +2905,7 @@ _CLASSES = (
     ANNOTATE_OT_badge,
     ANNOTATE_OT_pill,
     ANNOTATE_OT_road_draw,
+    ANNOTATE_OT_callout,
     ANNOTATE_OT_edit_road_path,
     ANNOTATE_OT_edit_label,
     ANNOTATE_OT_rebuild_road,

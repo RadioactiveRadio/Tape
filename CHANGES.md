@@ -51,6 +51,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 - [x] **Renamed in UI to Tape** — sidebar category/tab `Tape`, panel label `Tape`, panel header `Tape: <name>`, `bl_info` name/location updated (internal id/operator ids stay `annotate_kit` / `annotate.*`)
 - [x] **Navigate while drawing** — Plot Outline, Dimension and Road click modals pass MMB (orbit / Shift pan / Ctrl zoom), wheel zoom and trackpad events through to Blender
 
+- [x] **Building Callout tool** (`annotate.callout`, panel button + F9) — click a building: anchor dot, vertical Bezier leader line up to an auto-fitting text box; `_fit_callout` recomputes box width (longest line), height (line count), text position and line length (0.55×size + box height) on label edit / text edit / Text scale; Draw-on trims the line upward then pops box+border+text at the end; MMB/wheel navigation works during placement
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)
