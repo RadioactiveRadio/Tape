@@ -53,6 +53,8 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Building Callout tool** (`annotate.callout`, panel button + F9) — click a building: anchor dot, vertical Bezier leader line up to an auto-fitting text box; `_fit_callout` recomputes box width (longest line), height (line count), text position and line length (0.55×size + box height) on label edit / text edit / Text scale; Draw-on trims the line upward then pops box+border+text at the end; MMB/wheel navigation works during placement
 
+- [x] **Callout line length slider** — `ann_callout_line` (F9 `line_length`, panel **Line length (1 = auto)**): leader length = (0.55 × size + box height) × multiplier, so the box moves up/down and the line scales live while auto-fit growth with new lines stays proportional
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)

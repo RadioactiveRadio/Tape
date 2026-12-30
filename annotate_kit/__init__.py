@@ -404,7 +404,11 @@ def _fit_callout(root):
     ph = (1.9 + (nlines - 1) * 1.0) * ts
     rad = min(ph / 2.0, 0.95 * ts)
     gap = 0.55 * ts
-    box_bottom = gap + ph
+    try:
+        lmul = max(0.05, float(root.ann_callout_line))
+    except Exception:
+        lmul = 1.0
+    box_bottom = (gap + ph) * lmul
     cy = box_bottom + ph * 0.5
     for o in _iter_objs(root):
         role = o.get("ann_role")
@@ -596,6 +600,7 @@ def init_root(root, kind, color=DEF_GOLD, accent=DEF_CREAM, width=0.04, anim="DR
         root.ann_road_smooth = 0.0
         root.ann_fill = False
         root.ann_fill_opacity = 0.30
+        root.ann_callout_line = 1.0
         root.ann_fill_color = (DEF_FILL_GREEN[0], DEF_FILL_GREEN[1], DEF_FILL_GREEN[2])
     except Exception:
         pass
@@ -1200,7 +1205,7 @@ def build_badge(context, value="153", unit="sq. yd", location=None, size=1.0, wi
 
 
 def build_callout(context, point, label="Building", size=0.42, width=0.05, color=DEF_GOLD,
-                  text_color=DEF_CREAM, name="Callout", anim="DRAW", duration=1.0):
+                  text_color=DEF_CREAM, name="Callout", anim="DRAW", duration=1.0, line_length=1.0):
     """Building Callout: anchor dot at the clicked point, leader line going up to an
     auto-fitting text box (box + line reshape with text length / new lines)."""
     col = _collection(context)
@@ -1264,6 +1269,10 @@ def build_callout(context, point, label="Building", size=0.42, width=0.05, color
         except Exception:
             pass
 
+    try:
+        root.ann_callout_line = float(max(0.05, line_length))
+    except Exception:
+        pass
     try:
         root.ann_label = str(label)
     except Exception:
@@ -2579,6 +2588,8 @@ class ANNOTATE_OT_callout(bpy.types.Operator):
     width: bpy.props.FloatProperty(name="Line width", default=0.05, min=0.0005, soft_max=1.0)
     color: bpy.props.FloatVectorProperty(name="Line / border color", subtype="COLOR", size=3, default=DEF_GOLD[:3])
     text_color: bpy.props.FloatVectorProperty(name="Text color", subtype="COLOR", size=3, default=DEF_CREAM[:3])
+    line_length: bpy.props.FloatProperty(name="Line length", default=1.0, min=0.05, soft_max=6.0,
+                                         description="Leader line length multiplier (1 = auto-fit to the box; higher lifts the box further above the point)")
     animate: bpy.props.BoolProperty(name="Animate (line trim + box pop)", default=True)
     duration: bpy.props.FloatProperty(name="Animation duration (s)", default=1.0, min=0.05)
     loc_json: bpy.props.StringProperty(options={"HIDDEN"}, default="")
@@ -2588,7 +2599,8 @@ class ANNOTATE_OT_callout(bpy.types.Operator):
         build_callout(context, p, label=self.label, size=self.size, width=self.width,
                       color=(self.color[0], self.color[1], self.color[2], 1.0),
                       text_color=(self.text_color[0], self.text_color[1], self.text_color[2], 1.0),
-                      anim=("DRAW" if self.animate else "NONE"), duration=self.duration)
+                      anim=("DRAW" if self.animate else "NONE"), duration=self.duration,
+                      line_length=self.line_length)
         return {"FINISHED"}
 
     def invoke(self, context, event):
@@ -2865,6 +2877,8 @@ class ANNOTATE_PT_main(bpy.types.Panel):
             c.operator("annotate.edit_label", icon="FONT_DATA", text="Edit text (Enter = new line)")
             if root.get("ann_kind") in ("pill", "dimension"):
                 c.prop(root, "ann_pill_scale", text="Pill size")
+            if root.get("ann_kind") == "callout":
+                c.prop(root, "ann_callout_line", text="Line length (1 = auto)")
         if root.get("ann_kind") == "boundary":
             rr = c.row(align=True)
             rr.prop(root, "ann_fill", text="Fill")
@@ -2918,7 +2932,7 @@ _PROPS = [
     "ann_kind",
     "ann_color", "ann_accent", "ann_width", "ann_text_scale", "ann_alpha", "ann_bead_size",
     "ann_text_color", "ann_beads", "ann_scale", "ann_label", "ann_pill_scale", "ann_road_smooth",
-    "ann_fill", "ann_fill_opacity", "ann_fill_color",
+    "ann_fill", "ann_fill_opacity", "ann_fill_color", "ann_callout_line",
     "ann_anim_mode", "ann_anim_duration", "ann_anim_delay",
 ]
 
@@ -2952,6 +2966,8 @@ def register():
         name="Pill size", default=1.0, min=0.05, soft_max=8.0, update=_cb_style)
     bpy.types.Object.ann_road_smooth = bpy.props.FloatProperty(
         name="Corner smooth", default=0.0, min=0.0, max=1.0, update=_cb_road_smooth)
+    bpy.types.Object.ann_callout_line = bpy.props.FloatProperty(
+        name="Line length", default=1.0, min=0.05, soft_max=6.0, update=_cb_style)
     bpy.types.Object.ann_fill = bpy.props.BoolProperty(
         name="Fill", default=False, update=_cb_style)
     bpy.types.Object.ann_fill_opacity = bpy.props.FloatProperty(
