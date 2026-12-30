@@ -376,6 +376,22 @@ def _reset_bezier_line(cu, a, b):
     sp.use_cyclic_u = False
 
 
+def _billboard_quat(context):
+    """Rotation that makes a local XY plane face the scene camera (local +Z points at the
+    camera, local +Y is the camera's up). Camera local axes are X right / Y up / Z backward."""
+    try:
+        cam = context.scene.camera
+        if cam is not None:
+            return cam.matrix_world.to_quaternion().copy()
+    except Exception:
+        pass
+    try:
+        q, _ = _view_quat(context)
+        return q.copy()
+    except Exception:
+        return Quaternion()
+
+
 def _fit_callout(root):
     """Auto-layout a Building Callout: the text box fits the current label (width = longest
     line, height = line count); the leader line runs from the clicked point up to the box's
@@ -408,8 +424,23 @@ def _fit_callout(root):
         lmul = max(0.05, float(root.ann_callout_line))
     except Exception:
         lmul = 1.0
-    box_bottom = (gap + ph) * lmul
-    cy = box_bottom + ph * 0.5
+    # root stays world-aligned: the leader is world-vertical (straight up);
+    # the text box is billboarded to face the scene camera (falls back to viewport view).
+    try:
+        root.rotation_mode = "QUATERNION"
+        root.rotation_quaternion = Quaternion()
+    except Exception:
+        pass
+    line_len = (gap + ph) * lmul
+    q = _billboard_quat(bpy.context)
+    try:
+        root["ann_callout_qsig"] = [round(q.w, 4), round(q.x, 4), round(q.y, 4), round(q.z, 4)]
+    except Exception:
+        pass
+    top = Vector((0.0, 0.0, line_len))
+    p_plate = top + (q @ Vector((0.0, ph * 0.5, -0.001)))
+    p_border = top + (q @ Vector((0.0, ph * 0.5, 0.0)))
+    p_text = top + (q @ Vector((0.0, ph * 0.5 - ts * 0.02, 0.002)))
     for o in _iter_objs(root):
         role = o.get("ann_role")
         if o.type == "MESH" and role == "plate":
@@ -419,7 +450,9 @@ def _fit_callout(root):
                 me.clear_geometry()
                 me.from_pydata(verts, [], [list(range(len(verts)))])
                 me.update()
-                o.location = (0.0, cy, -0.001)
+                o.rotation_mode = "QUATERNION"
+                o.rotation_quaternion = q
+                o.location = p_plate
             except Exception:
                 pass
         elif o.type == "CURVE" and role == "border":
@@ -427,17 +460,21 @@ def _fit_callout(root):
                 bverts = rounded_rect_verts(pw, ph, rad)
                 bverts.append(bverts[0])
                 _reset_spline_pts(o.data, bverts)
-                o.location = (0.0, cy, 0.0)
+                o.rotation_mode = "QUATERNION"
+                o.rotation_quaternion = q
+                o.location = p_border
             except Exception:
                 pass
         elif o.type == "FONT" and role == "text":
             try:
-                o.location = (0.0, cy - ts * 0.02, 0.002)
+                o.rotation_mode = "QUATERNION"
+                o.rotation_quaternion = q
+                o.location = p_text
             except Exception:
                 pass
         elif o.type == "CURVE" and role == "line":
             try:
-                _reset_bezier_line(o.data, (0.0, 0.0, 0.0), (0.0, box_bottom, 0.0))
+                _reset_bezier_line(o.data, (0.0, 0.0, 0.0), (0.0, 0.0, line_len))
             except Exception:
                 pass
 
@@ -1209,13 +1246,12 @@ def build_callout(context, point, label="Building", size=0.42, width=0.05, color
     """Building Callout: anchor dot at the clicked point, leader line going up to an
     auto-fitting text box (box + line reshape with text length / new lines)."""
     col = _collection(context)
-    q, _ = _view_quat(context)
     root = bpy.data.objects.new(name, None)
     col.objects.link(root)
     root.empty_display_size = 0.15
     root.location = (float(point[0]), float(point[1]), float(point[2]) if len(point) > 2 else 0.0)
     root.rotation_mode = "QUATERNION"
-    root.rotation_quaternion = q
+    root.rotation_quaternion = Quaternion()
     init_root(root, "callout", color=color, accent=color, width=width, anim=anim,
               duration=duration, alpha=0.78, text_color=text_color)
 
@@ -1596,8 +1632,8 @@ def _road_spec_from_root(root):
     if len(pts) < 6 or (len(pts) % 3) != 0:
         return None
     P = [Vector((float(pts[i]), float(pts[i + 1]), float(pts[i + 2]))) for i in range(0, len(pts), 3)]
-    vn = root.get("ann_road_vn", [0.0, 0.0, 1.0])
-    view_n = Vector((float(vn[0]), float(vn[1]), float(vn[2])))
+    # ribbons always use the world up axis as their plane normal -> flat on the floor
+    view_n = Vector((0.0, 0.0, 1.0))
     return (P, view_n,
             float(root.get("ann_road_width", 2.4)),
             float(root.get("ann_road_edge_stripe", 0.11)),
@@ -1841,8 +1877,8 @@ def build_road_path(context, points, width=2.4, edge_stripe=0.11, edge_inset=0.0
                     color=DEF_WHITE, accent=DEF_ASPHALT, name="RoadPath",
                     anim="DRAW", duration=0.8, round_caps=False, smooth=0.6):
     col = _collection(context)
-    q, _ = _view_quat(context)
-    view_n = q @ Vector((0, 0, 1))
+    # roads lie flat on the world floor (XY plane) regardless of the view angle they're drawn from
+    view_n = Vector((0.0, 0.0, 1.0))
     P = [Vector((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else float(points[0][2]))) for p in points]
     if len(P) < 2:
         return None
@@ -1958,6 +1994,17 @@ def _road_watch_tick():
                     sig = _fill_curve_sig(o)
                     if sig is not None and _fill_sig.get(o.name) != sig:
                         _update_fill_geometry(o)
+                except Exception:
+                    pass
+            # callouts: keep the text box facing the scene camera (camera created/moved/rotated)
+            for o in list(bpy.data.objects):
+                try:
+                    if o.get("ann_kind") != "callout":
+                        continue
+                    q = _billboard_quat(bpy.context)
+                    cur = [round(q.w, 4), round(q.x, 4), round(q.y, 4), round(q.z, 4)]
+                    if list(o.get("ann_callout_qsig", [])) != cur:
+                        _fit_callout(o)
                 except Exception:
                     pass
             # pill / dimension: text edited directly in Edit Mode (Tab on the text object) -> sync + refit

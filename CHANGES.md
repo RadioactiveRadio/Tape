@@ -55,6 +55,9 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 - [x] **Callout line length slider** — `ann_callout_line` (F9 `line_length`, panel **Line length (1 = auto)**): leader length = (0.55 × size + box height) × multiplier, so the box moves up/down and the line scales live while auto-fit growth with new lines stays proportional
 
+- [x] **Callout: vertical line + camera-facing text** — root world-aligned, leader line is world-vertical (+Z) from the anchor, box/border/text are billboarded with the scene camera's quaternion (`_billboard_quat`, falls back to viewport view); watcher re-billboards when camera appears/moves/rotates; Callout line-length slider unchanged
+- [x] **Roads flat on the floor** — ribbon normals use world +Z instead of the viewport view normal (build, preview, rebuild & legacy derive); old tilted roads flatten on next rebuild
+
 ## Done so far (this addon)
 
 - [x] Plot Outline point tool (closed/open, beads, live preview)
